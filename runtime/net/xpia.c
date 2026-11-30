@@ -54,6 +54,9 @@
 #define FN_PSEND  0xa1e384u
 #define FN_PRECV  0xa1e430u
 #define FN_UID    0xa15024u
+#define FN_CHAT_WRITE 0x422a78u  // nFestaNetwork::netChatTextData's writer (vtable slot 6; r0 the message)
+#define CHAT_TEXT 0x32u          // its chatText: 120 bytes here, 96 in MHXX
+#define CHAT_TEXT_XX 96u
 
 #define RES_NOTHING 0x2c09u
 #define RES_FAIL    0x2c26u
@@ -371,6 +374,30 @@ static void precv(Cpu *c) {
     (void)w;
 }
 
+// a chat line to a hub with MHXX players: at most what MHXX's message holds (95 bytes and the end), cut between two
+// UTF-8 characters
+static bool xx_in_hub(void) {
+    XplPeer ps[XPL_MAX_PEERS];
+    int n = xpl_peers(ps, XPL_MAX_PEERS);
+    for (int i = 0; i < n; i++)
+        if (ps[i].game == XPL_GAME_XX) return true;
+    return false;
+}
+static void chat_write(Cpu *c) {
+    uint32_t m = c->r[0];
+    if (sess == 2 && m && xx_in_hub()) {
+        uint32_t t = m + CHAT_TEXT, n = 0;
+        while (n < 120 && LD8(t + n)) n++;
+        if (n >= CHAT_TEXT_XX) {
+            uint32_t cut = CHAT_TEXT_XX - 1;
+            while (cut && (LD8(t + cut) & 0xc0) == 0x80) cut--;
+            for (uint32_t k = cut; k < 120; k++) ST8(t + k, 0);
+            LOG("[xplay] a chat line cut to %u bytes for the MHXX players\n", cut);
+        }
+    }
+    fnhook_call_original(c, FN_CHAT_WRITE);
+}
+
 // the player's id for the network objects (the account's is the same for every player of the port)
 static void uid(Cpu *c) {
     uint32_t lr = c->r[14];
@@ -401,6 +428,7 @@ void xpia_init(void) {
     fnhook_set(FN_PSEND, hle_register("xplay:send", psend));
     fnhook_set(FN_PRECV, hle_register("xplay:recv", precv));
     fnhook_set(FN_UID, hle_register("xplay:uid", uid));
+    fnhook_set(FN_CHAT_WRITE, hle_register("xplay:chat", chat_write));
     on = true;
     LOG("[xplay] crossplay hubs on: hub server %s, link 0x%x, player id %016llx\n", xpl_server(), XPL_LINK_PROTO,
         (unsigned long long)my_uid);
