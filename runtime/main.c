@@ -86,6 +86,7 @@ static void boot(const char *root) {
     supplybox_init();  // (the Supply Box without the wait between items: runtime/hle/supplybox.c)
     lanmode_init();  // (crossplay research, MHGU_NET_LAN: the engine's own LAN driver: runtime/net/lanmode.c)
     xtrace_init();   // (crossplay research, MHGU_XTRACE: runtime/net/xtrace.c)
+    xpia_init();     // (crossplay, MHGU_XPLAY: runtime/net/xpia.c)
     mashrate_init();  // (mashing out of a stun at high frame rates: runtime/hle/mashrate.c)
     grass_init();  // ([Performance] Grass: the game's grass unit left out while Off: runtime/hle/grass.c)
     effects_init();  // ([Performance] Effects: the game's particle effects left out while Off: runtime/hle/effects.c)

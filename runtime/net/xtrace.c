@@ -6,6 +6,7 @@
 //   s<n>      at entry, the first n words of the stack arguments
 //   l<n>      log the first n calls (default 30), then one in 512
 //   m<r>:<off>:<len>  the words at [r + off, + len) (hex, up to 0x4000) compared before and after: the changed ones logged
+//                     (up to 4 such windows a function)
 // Every 20 s a [xt] count line lists the calls of each function since the last one.
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +22,7 @@ typedef struct {
     uint32_t addr, detour;
     char name[40];
     int dreg[3], dlen[3], ndump, stk, limit;
-    int mreg; uint32_t moff, mlen;
+    int nm, mreg[4]; uint32_t moff[4], mlen[4];
     volatile uint32_t calls, since;
 } XtFn;
 
@@ -78,28 +79,28 @@ static void xt_hook(Cpu *c) {
         }
         LOG("%s\n", buf);
     }
-    uint32_t *snap = NULL;
-    uint32_t mbase = 0, mwords = 0;
-    if (f->mlen) {
-        mbase = c->r[f->mreg] + f->moff;
-        mwords = f->mlen / 4;
-        if (mbase < 0x200000u || mbase >= 0xfff00000u) mwords = 0;
-        if (mwords) snap = malloc(4 * mwords);
-        if (!snap) mwords = 0;
-        for (uint32_t k = 0; k < mwords; k++) snap[k] = LD32(mbase + 4 * k);
+    uint32_t *snap[4] = {0}, mbase[4] = {0}, mwords[4] = {0};
+    for (int w = 0; w < f->nm; w++) {
+        mbase[w] = c->r[f->mreg[w]] + f->moff[w];
+        mwords[w] = f->mlen[w] / 4;
+        if (mbase[w] < 0x200000u || mbase[w] >= 0xfff00000u) mwords[w] = 0;
+        if (mwords[w]) snap[w] = malloc(4 * mwords[w]);
+        if (!snap[w]) mwords[w] = 0;
+        for (uint32_t k = 0; k < mwords[w]; k++) snap[w][k] = LD32(mbase[w] + 4 * k);
     }
     fnhook_call_original(c, f->addr);
-    if (mwords) {
-        char buf[1600];
+    for (int w = 0; w < f->nm; w++) {
+        if (!mwords[w]) continue;
+        char buf[6000];
         size_t o = 0;
         int nd = 0;
-        for (uint32_t k = 0; k < mwords && o + 40 < sizeof buf; k++) {
-            uint32_t v = LD32(mbase + 4 * k);
-            if (v != snap[k]) { o += snprintf(buf + o, sizeof buf - o, " +%x:%x>%x", f->moff + 4 * k, snap[k], v); nd++; }
+        for (uint32_t k = 0; k < mwords[w] && o + 40 < sizeof buf; k++) {
+            uint32_t v = LD32(mbase[w] + 4 * k);
+            if (v != snap[w][k]) { o += snprintf(buf + o, sizeof buf - o, " +%x:%x>%x", f->moff[w] + 4 * k, snap[w][k], v); nd++; }
         }
         if (nd) LOG("[xt] t%x = %s #%u mem%s\n", kernel_current_thread_handle(), f->name, n, buf);
+        free(snap[w]);
     }
-    free(snap);
     if (log) LOG("[xt] t%x < %s #%u = %x %x\n", kernel_current_thread_handle(), f->name, n, c->r[0], c->r[1]);
     xt_counts();
 }
@@ -132,13 +133,14 @@ void xtrace_init(void) {
                 f->dlen[f->ndump++] = len > 256 ? 256 : len;
             } else if (tok[0] == 's') {
                 f->stk = atoi(tok + 1);
-            } else if (tok[0] == 'm') {
-                f->mreg = atoi(tok + 1);
+            } else if (tok[0] == 'm' && f->nm < 4) {
+                int w = f->nm++;
+                f->mreg[w] = atoi(tok + 1);
                 char *c1 = strchr(tok, ':');
                 char *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
-                f->moff = c1 ? (uint32_t)strtoul(c1 + 1, NULL, 16) : 0;
-                f->mlen = c2 ? (uint32_t)strtoul(c2 + 1, NULL, 16) : 0x100;
-                if (f->mlen > 0x4000) f->mlen = 0x4000;
+                f->moff[w] = c1 ? (uint32_t)strtoul(c1 + 1, NULL, 16) : 0;
+                f->mlen[w] = c2 ? (uint32_t)strtoul(c2 + 1, NULL, 16) : 0x100;
+                if (f->mlen[w] > 0x4000) f->mlen[w] = 0x4000;
             } else if (tok[0] == 'l') {
                 f->limit = atoi(tok + 1);
             }
