@@ -399,6 +399,16 @@ static void chat_write(Cpu *c) {
             LOG("[xplay] a chat line cut to %u bytes for the MHXX players\n", cut);
         }
     }
+    if (sess == 2 && m) {
+        static int said;
+        if (said++ < 20) {
+            char nm[41], tx[121];
+            for (int k = 0; k < 40; k++) nm[k] = (char)LD8(m + 0xa + k);
+            for (int k = 0; k < 120; k++) tx[k] = (char)LD8(m + CHAT_TEXT + k);
+            nm[40] = tx[120] = 0;
+            LOG("[xplay] chat out: attr %u group %u speaker \"%s\" text \"%s\"\n", LD8(m + 8), LD8(m + 9), nm, tx);
+        }
+    }
     fnhook_call_original(c, FN_CHAT_WRITE);
 }
 
@@ -406,8 +416,17 @@ static void chat_write(Cpu *c) {
 // netDLCQuestImage, and the kinds of netPlayerSystemInfoRequestData whose fields differ (its reader picks the fields by
 // the kind, +8: 0 the approach context, 2 bytes here and 512 there; 3 the room settings, 54 / 46; 4 the screen name,
 // 12 / 24; 5 this game's own; 1 and 2, the kind alone or with the UGC id, are the same in both)
+static int rpclog = -1;  // MHGU_XPLAY_RPCLOG=1: every message sent in a session (but the hub's positions), by vtable
 static void rpc_send(Cpu *c) {
     uint32_t m = c->r[1];
+    if (rpclog < 0) rpclog = getenv("MHGU_XPLAY_RPCLOG") && *getenv("MHGU_XPLAY_RPCLOG") == '1';
+    if (rpclog && sess == 2 && m) {
+        static uint32_t last_vt, said;
+        uint32_t vt = LD32(m);
+        if (vt != 0x194317cu && vt != last_vt && said++ < 600)  // (not netPlPositionLobby)
+            LOG("[xplay] rpc out vt %08x to %x flags %x hdr %x\n", vt, c->r[2], c->r[3], LD32(c->r[13]));
+        last_vt = vt;
+    }
     if (sess == 2 && m) {
         uint32_t vt = LD32(m);
         if (vt == VT_SYSINFO || vt == VT_DLCIMG) {
