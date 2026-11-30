@@ -58,6 +58,10 @@
 #define CHAT_TEXT 0x32u          // its chatText: 120 bytes here, 96 in MHXX
 #define CHAT_TEXT_XX 96u
 
+#define FN_RPC_SEND 0xdbabf4u   // sRemoteProcedure's send: r1 the message, r2 the destination, r3 the flags
+#define VT_SYSINFO 0x1945080u    // nFestaNetwork::netPlayerSystemInfoRequestData (the platform's: MHXX's has other fields)
+#define VT_DLCIMG  0x1944e88u    // nFestaNetwork::netDLCQuestImage (MHXX's is bigger, and its DLC is not this game's)
+
 #define RES_NOTHING 0x2c09u
 #define RES_FAIL    0x2c26u
 
@@ -398,6 +402,27 @@ static void chat_write(Cpu *c) {
     fnhook_call_original(c, FN_CHAT_WRITE);
 }
 
+// the messages MHXX writes another way, not sent to a hub with MHXX players (MHXX's port does the same the other way):
+// netDLCQuestImage, and the kinds of netPlayerSystemInfoRequestData whose fields differ (its reader picks the fields by
+// the kind, +8: 0 the approach context, 2 bytes here and 512 there; 3 the room settings, 54 / 46; 4 the screen name,
+// 12 / 24; 5 this game's own; 1 and 2, the kind alone or with the UGC id, are the same in both)
+static void rpc_send(Cpu *c) {
+    uint32_t m = c->r[1];
+    if (sess == 2 && m) {
+        uint32_t vt = LD32(m);
+        if (vt == VT_SYSINFO || vt == VT_DLCIMG) {
+            int kind = vt == VT_SYSINFO ? LD8(m + 8) : -1;
+            bool drop = (vt == VT_DLCIMG || (kind != 1 && kind != 2)) && xx_in_hub();
+            static int said;
+            if (said++ < 40)
+                LOG("[xplay] %s%s%d to %x flags %x%s\n", vt == VT_SYSINFO ? "netPlayerSystemInfoRequestData" : "netDLCQuestImage",
+                    " kind ", kind, c->r[2], c->r[3], drop ? ": not sent (MHXX players in the hub)" : "");
+            if (drop) return;
+        }
+    }
+    fnhook_call_original(c, FN_RPC_SEND);
+}
+
 // the player's id for the network objects (the account's is the same for every player of the port)
 static void uid(Cpu *c) {
     uint32_t lr = c->r[14];
@@ -429,6 +454,7 @@ void xpia_init(void) {
     fnhook_set(FN_PRECV, hle_register("xplay:recv", precv));
     fnhook_set(FN_UID, hle_register("xplay:uid", uid));
     fnhook_set(FN_CHAT_WRITE, hle_register("xplay:chat", chat_write));
+    fnhook_set(FN_RPC_SEND, hle_register("xplay:rpc", rpc_send));
     on = true;
     LOG("[xplay] crossplay hubs on: hub server %s, link 0x%x, player id %016llx\n", xpl_server(), XPL_LINK_PROTO,
         (unsigned long long)my_uid);
