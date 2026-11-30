@@ -57,6 +57,8 @@ void ldn_hub_check(const char *server, const char *key);  // asks the server for
 bool lanmode_on(void);
 void lanmode_init(void);
 #define LAN_OWN_IP 0xA9FE0101u  // 169.254.1.1: this game's address on the LAN driver's network (lanmode_on)
+// xtrace.c (crossplay research): MHGU_XTRACE=<file>, the listed guest functions' calls logged with arguments and results
+void xtrace_init(void);
 
 // vsock.c
 void vsock_deliver(const VPacket *p, const void *data, uint32_t len);  // from the network to the local sockets
