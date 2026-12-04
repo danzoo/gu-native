@@ -420,11 +420,16 @@ static int rpclog = -1;  // MHGU_XPLAY_RPCLOG=1: every message sent in a session
 static void rpc_send(Cpu *c) {
     uint32_t m = c->r[1];
     if (rpclog < 0) rpclog = getenv("MHGU_XPLAY_RPCLOG") && *getenv("MHGU_XPLAY_RPCLOG") == '1';
-    if (rpclog && sess == 2 && m) {
+    if (rpclog && (sess == 2 || !on) && m) {  // (without MHGU_XPLAY: the real local play's messages)
         static uint32_t last_vt, said;
         uint32_t vt = LD32(m);
-        if (vt != 0x194317cu && vt != last_vt && said++ < 600)  // (not netPlPositionLobby)
-            LOG("[xplay] rpc out vt %08x to %x flags %x hdr %x\n", vt, c->r[2], c->r[3], LD32(c->r[13]));
+        // (not the positions: netPlPositionLobby/Quest/QuestBlend/QuestBubble/QuestHang, netOtPosition; the first
+        // fields as words, +8 on)
+        bool pos = vt == 0x194317cu || vt == 0x19423e4u || vt == 0x19424ecu || vt == 0x194243cu || vt == 0x1942494u ||
+                   vt == 0x1941f18u;
+        if (!pos && said++ < 4000)
+            LOG("[xplay] rpc out vt %08x to %x flags %x hdr %x: %08x %08x %08x %08x %08x %08x\n", vt, c->r[2], c->r[3],
+                LD32(c->r[13]), LD32(m + 8), LD32(m + 12), LD32(m + 16), LD32(m + 20), LD32(m + 24), LD32(m + 28));
         last_vt = vt;
     }
     if (sess == 2 && m) {
@@ -457,7 +462,12 @@ bool xpia_on(void) { return on; }
 
 void xpia_init(void) {
     const char *e = getenv("MHGU_XPLAY");
-    if (!e || !*e || *e == '0') return;
+    if (!e || !*e || *e == '0') {
+        // (research) MHGU_XPLAY_RPCLOG=1 alone: the messages of the real local play logged the same way
+        const char *r = getenv("MHGU_XPLAY_RPCLOG");
+        if (r && *r == '1') fnhook_set(FN_RPC_SEND, hle_register("xplay:rpc", rpc_send));
+        return;
+    }
     const char *srv = getenv("MHGU_XPLAY_SERVER");
     xpl_config(srv && *srv ? srv : "127.0.0.1:39510", getenv("MHGU_XPLAY_KEY"), xlog);
     uint64_t t = (uint64_t)time(NULL) * 0x9e3779b97f4a7c15ull ^ (uint64_t)(uintptr_t)&on * 0xbf58476d1ce4e5b9ull;
