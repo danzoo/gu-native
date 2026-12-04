@@ -186,6 +186,13 @@ static void end_update(Cpu *c) {
                      asked, of);
             overlay_notice(es ? "Terminar la espera" : "End the wait", text);
             E.told = asked;
+        } else if (!of && E.told != -2 && ldn_net_up() && ldn_crossplay_vanilla()) {  // (emulators in the quest)
+            bool es = config_language() == 1;
+            overlay_notice(es ? "Terminar la espera" : "End the wait",
+                           es ? "Con jugadores de emuladores en la misión, la espera termina como en el juego."
+                              : "With players of emulators in the quest, the wait ends as the game ends it.");
+            LOG("[questend] crossplay with other hunters in the quest: the wait is the game's\n");
+            E.told = -2;
         }
     }
     fnhook_call_original(c, FN_END_UPDATE);
