@@ -21,6 +21,8 @@
 // (an older version of the port) is not waited for, as the MT ports do with consoles that can't ask; with another hunter
 // in the quest, nothing is cut in the first 3 s of the end, so that the others are heard first. With emulators
 // (crossplay, net.h ldn_crossplay_vanilla) it ends only for a hunter alone in the quest: the others can't ask.
+// While the end's wait is counted its two buttons held together are kept from the game (questend_pad: ZL and ZR are
+// the game's own buttons too, and online, held, they opened the hub's phrases); one alone reaches the game 0.1 s late.
 // MHGU_QUESTEND_LOG=1 logs sQuest's state and the end's mode, phase and wait as they change.
 #include <math.h>
 #include <stdio.h>
@@ -38,6 +40,7 @@
 #define G_SQUEST         0x1a8ad90u  // * sQuest
 #define G_GAMECONTROL    0x1a8ca48u  // * sGameControl: +0x30 this console's player slot
 #define G_SPLAYER        0x1a85b58u  // * sPlayer: +0x1c the 4 player slots
+#define G_SELECTOR       0x1a8ae38u  // * sQuestSelector: +0xd750 the quest's join count (hunters)
 #define SQ_STATE         0x4cu   // u32: 1 the quest played, 3 its end, 4 / 5 waiting for the area
 #define SQ_RESULT        0x50u   // u8
 #define SQ_WAIT          0xd0u   // s32: the wait the end sets (the game's rate times seconds)
@@ -46,11 +49,14 @@
 #define AR_PHASE         0x7u    // u8: its sequence's phase
 #define AR_WAIT          0xbcu   // s32: the wait left, in units of the game's rate
 #define END_GAP_NS       1000000000ull  // (no end's update for this long: the end is over)
+#define CHORD_NS         100000000ull   // (one of the buttons alone this long while the wait runs: it is the game's)
 #define PEERS_NS         3000000000ull  // (with other hunters: none of the end cut before they are heard)
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 
 static int g_log;  // MHGU_QUESTEND_LOG=1
+static volatile uint64_t g_counting_until;  // the end's wait is counted (its update seen in mode 1): until then
+static volatile uint64_t g_combo;           // its buttons, as the option sets them
 
 // ---- the vote: u8 magic, version, the player's slot, asks (0 / 1); u32 the quest's number
 typedef struct { uint8_t magic, version, slot, vote; uint32_t quest; } Vote;
@@ -85,9 +91,12 @@ static int my_slot(void) {
     return slot < 4 ? (int)slot : -1;
 }
 
-static int hunters(void) {  // the players in this quest (sPlayer's slots)
+static int hunters(void) {  // the hunters of this quest: its join count (as hpscale.c), else sPlayer's slots
+    uint32_t sel = LD32(G_SELECTOR);
+    int n = sane(sel) ? (int)LD32(sel + 0xd750) : 0;
+    if (n >= 1 && n <= 4) return n;
     uint32_t sp = LD32(G_SPLAYER);
-    int n = 0;
+    n = 0;
     for (int i = 0; sane(sp) && i < 4; i++) n += sane(LD32(sp + 0x1c + 4u * (uint32_t)i));
     return n;
 }
@@ -136,6 +145,11 @@ static void end_update(Cpu *c) {
         E.area = area, E.began = now, E.told = -1;
     }
     E.last = now;
+    if (on && LD8(area + AR_MODE) == 1) {
+        __atomic_store_n(&g_combo, mode_cfg == END_WAIT_L_R ? (1ull << BTN_L | 1ull << BTN_R) : (1ull << BTN_ZL | 1ull << BTN_ZR),
+                         __ATOMIC_RELAXED);
+        __atomic_store_n(&g_counting_until, now + 250000000ull, __ATOMIC_RELEASE);
+    }
     int me = my_slot();
     uint32_t quest = quest_no();
     uint8_t mode = LD8(area + AR_MODE), phase = LD8(area + AR_PHASE);
@@ -196,6 +210,27 @@ static void end_update(Cpu *c) {
         }
     }
     fnhook_call_original(c, FN_END_UPDATE);
+}
+
+// The game's pad (hle/input.c, each time the game reads it): while the end's wait is counted, its two buttons held
+// together are the port's, not the game's (they are the game's own buttons too; online, held, they opened the hub's
+// phrases). A press of one of them is kept back CHORD_NS for the other: together, both are kept from the game until both
+// are let go; alone, it goes on to the game that much later.
+uint64_t questend_pad(uint64_t b) {
+    static uint64_t first_at;
+    static bool chord;
+    uint64_t now = plat_now_ns(), combo = __atomic_load_n(&g_combo, __ATOMIC_RELAXED);
+    if (chord && (b & combo)) return b & ~combo;  // (held on past the end: until both are let go)
+    if (!combo || now > __atomic_load_n(&g_counting_until, __ATOMIC_ACQUIRE) || !(b & combo)) {
+        first_at = 0, chord = false;
+        return b;
+    }
+    if ((b & combo) == combo) {
+        chord = true;
+        return b & ~combo;
+    }
+    if (!first_at) first_at = now;
+    return now - first_at < CHORD_NS ? b & ~combo : b;
 }
 
 static void squest_update(Cpu *c) {
