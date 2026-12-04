@@ -968,6 +968,10 @@ bool equal(const Config &a, const Config &b) {
     SAME(sync_small_monsters);
     SAME(bonus_content);
     SAME(flex_cancel);  // (Gameplay > Comforts)
+    SAME(sharpen_cancel);
+    SAME(rewards_no_limit);
+    SAME(end_wait);  // (Gameplay, After a quest)
+    SAME(end_wait_hold);
     SAME(village_in_hub);
     SAME(send_all_rewards);
     SAME(gather_all);
@@ -2628,8 +2632,36 @@ MENU_ENTRY("graphics", 55, effects_row, reset_effects);
 MENU_ENTRY("graphics/advanced", 50, cache_clear_row);
 // S43, Alfonso's idea: "Send to the Item Box" on the quest's rewards sends every reward at once (runtime/hle/rewards.c;
 // MH4U for Android has the same option, name and texts). Off: one reward an A, as the game does.
+// 1.0.3, the MT ports' (MH4U's, MH3U's and MHXX's for Android: the same rows, names and texts): End the wait (held) and
+// Hold for, the buttons held together to end the wait before the return (runtime/hle/questend.c). On by default with ZL+ZR
+// for 1 s, as there.
 void rewards_rows(std::vector<Row> &r) {
     header(r, "rewards.header", en_es("After a quest", "Al terminar una misión"));
+    add_choice(r, "end.wait", en_es("End the wait (held)", "Terminar la espera (mantener)"), s.draft.end_wait,
+               {"ZL+ZR", "L+R", tr("Off")}, [](int v) { s.draft.end_wait = std::clamp(v, 0, (int)END_WAIT_OFF); },
+               ini("EndWait"));
+    r.back().help = en_es("Buttons held together to end the wait before the return, the carving time, as if it had run "
+                          "out. Online it ends once every player with the port has held them.",
+                          "Botones mantenidos juntos para terminar la espera antes de volver, el tiempo para tallar, como "
+                          "si se hubiera acabado. En línea termina cuando todos los jugadores con el port los mantuvieron.");
+    {
+        float hold = std::clamp(s.draft.end_wait_hold, END_WAIT_HOLD_MIN, END_WAIT_HOLD_MAX);
+        char text[16];
+        snprintf(text, sizeof text, "%.1f s", hold);
+        Row row;
+        row.id = "end.hold";
+        row.title = en_es("Hold for", "Mantener durante");
+        row.value = text;
+        row.number = true;
+        keyed(row, ini("EndWaitHold"));
+        row.enabled = s.draft.end_wait != END_WAIT_OFF;
+        row.adjust = [hold](int d) {
+            s.draft.end_wait_hold = std::clamp(hold + d * .5f, END_WAIT_HOLD_MIN, END_WAIT_HOLD_MAX);
+        };
+        row.help = en_es("How long they are held, so nobody ends the quest by accident.",
+                         "Cuánto tiempo se mantienen, para que nadie termine la misión sin querer.");
+        r.push_back(std::move(row));
+    }
     add_bool(r, "rewards.all", en_es("Send all to the box", "Enviar todo a la caja"),
              &s.draft.send_all_rewards, ini("SendAllRewards"));
     r.back().help = en_es("At the end of a quest, the game's Send to the Item Box sends every reward at once, as in the newer "
@@ -2663,7 +2695,10 @@ void shortcut_row(std::vector<Row> &r) {
                           "Pone un acceso directo al juego en la pantalla de inicio, con una imagen que elijas de tu teléfono "
                           "y el nombre que quieras. El ícono propio de la app queda como está.");
 }
-void reset_rewards() { s.draft.send_all_rewards = config_defaults().send_all_rewards; }
+void reset_rewards() {
+    Config f = config_defaults();
+    s.draft.send_all_rewards = f.send_all_rewards, s.draft.end_wait = f.end_wait, s.draft.end_wait_hold = f.end_wait_hold;
+}
 // 1.0.1, the owner's idea: one gather at a gathering point gives all it had left (runtime/hle/gather.c; MH4U for Android
 // has the same option, name and texts). Off: one item a gather, as the game does.
 void gather_rows(std::vector<Row> &r) {
@@ -2703,6 +2738,31 @@ void flex_row(std::vector<Row> &r) {
 }
 void reset_flex() { s.draft.flex_cancel = config_defaults().flex_cancel; }
 MENU_ENTRY("gameplay/comforts", 20, flex_row, reset_flex);
+// 1.0.3, the MT ports' comforts (MH4U's, MH3U's and MHXX's for Android: the same rows, names and order on this page; the
+// owner: the four ports alike), each off by default: B cancels sharpening (runtime/hle/flexcancel.c) and No time limit on
+// rewards (runtime/hle/rewards.c). Their Hold A to gather is the game's own here: no row (runtime/hle/flexcancel.c)
+void sharpen_row(std::vector<Row> &r) {
+    add_bool(r, "comforts.sharpen", en_es("B cancels sharpening", "B cancela el afilado"), &s.draft.sharpen_cancel,
+             ini("SharpenCancel"));
+    r.back().help = en_es("B while sharpening rolls out of it, as in the newer games. The weapon is sharpened at the "
+                          "stone's last stroke: rolled out before it, it isn't. Off: the whole sharpening, as the game does "
+                          "it.",
+                          "B mientras afilas rueda y deja de afilar, como en los juegos más nuevos. El arma se afila con la "
+                          "última pasada de la piedra: si ruedas antes, no se afila. Apagado: el afilado entero, como lo "
+                          "hace el juego.");
+}
+void reset_sharpen() { s.draft.sharpen_cancel = config_defaults().sharpen_cancel; }
+MENU_ENTRY("gameplay/comforts", 30, sharpen_row, reset_sharpen);
+void rewards_time_row(std::vector<Row> &r) {
+    add_bool(r, "comforts.rewards", en_es("No time limit on rewards", "Recompensas sin tiempo"), &s.draft.rewards_no_limit,
+             ini("RewardsNoTimeLimit"));
+    r.back().help = en_es("The rewards screen after a quest no longer counts down: take your time choosing. Off: it counts "
+                          "down, as the game does it.",
+                          "La pantalla de recompensas después de una misión ya no tiene cuenta regresiva: elige con calma. "
+                          "Apagado: cuenta hacia atrás, como lo hace el juego.");
+}
+void reset_rewards_time() { s.draft.rewards_no_limit = config_defaults().rewards_no_limit; }
+MENU_ENTRY("gameplay/comforts", 40, rewards_time_row, reset_rewards_time);
 // ---------------------------------------------------------------- the pages and their entries (MENU.md)
 // Each option of the menu, as an entry on its page; the pages one level down, each with its row's place on the page
 // above. Other options join with a MENU_ENTRY of their own (MENU.md: the places kept for 1.0's)

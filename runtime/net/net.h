@@ -66,6 +66,9 @@ void emsync_aux_received(const void *data, uint32_t len);  // an F_AUX message f
 void hpscale_tick(void);            // each frame, from the game's input polling
 void hpscale_aux_received(const void *data, uint32_t len);
 
+// hle/questend.c: the end of the wait after a quest, asked by each player with the port (its vote)
+void questend_aux_received(const void *data, uint32_t len);
+
 // ---- Crossplay with emulators (ini [Multiplayer] Crossplay). With it on, the local play network is not the port's own
 // (the hubs above) but an emulator's online play, so players of the port meet players of emulators running the game:
 //   XPLAY_ROOMS: the multiplayer rooms of the yuzu family (Eden, Citron, Sudachi, Suyu, yuzu): runtime/net/xroom.c

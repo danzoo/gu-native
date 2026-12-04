@@ -75,6 +75,8 @@ doesn't sync by itself: a free sync app does it on the phone, and on the PC you 
 - The settings menu works by touch and matches the game's look
 - **Faster drinking and eating:** two optional cheats, off by default, under the gear, **Mods & Cheats**, **Cheats**. They speed up the animation x1.7 or x2.5, but they don't let you walk while drinking
 - **Send all to the box:** at the end of a quest, the game's **Send to the Item Box** sends every reward at once, as in the newer games; what doesn't fit in the box stays in the list. Off by default: under the gear, **Gameplay**, **Send all to the box**. Alfonso's idea
+- **End the wait:** after a quest, hold **ZL+ZR** together for a second to end the wait before the return (the carving time), as if it had run out. Online it ends once every hunter with the port has held them. Under the gear, **Gameplay**, **End the wait (held)**: ZL+ZR (the default), L+R or Off, and **Hold for** how long
+- **Comforts of the newer games,** each off by default, under the gear, **Gameplay**, **Comforts**: **Move to skip the flex** (after a drink or a steak, moving or any other action ends the flex), **B cancels sharpening** (B rolls out of it) and **No time limit on rewards** (the rewards screen doesn't count down). Holding A to gather again and again is the game's own: hold it at a gathering point
 - **Supply Box without the wait:** in a quest, each item goes to your pouch at once and you can take the next one right away (it was about half a second each). The game's rules stay: room in the pouch, each item's limit, and online the host still hands out each item. Always on. Alfonso's idea
 - **Weapon tree at the Smithy:** while the Smithy shows a weapon (Forge or Upgrade), a round button at the left edge, or the right stick's click, opens that weapon's tree over the game: the ones you own (in the box or worn), the ones before them, and the next step from each as "?". Read-only: you still forge at the Smithy. **Controls**, **Buttons on the screen**, **Weapon tree button** takes the button off the screen
 - **A shortcut with your own picture:** under the gear, **System**, **Home screen shortcut** puts the game on your home screen with a picture and a name you choose. The app's own icon stays as it is
@@ -663,6 +665,10 @@ the program itself: open it, choose your game folder and press **Build the game 
   outside closes each window
 - **Faster drinking and eating:** the same two optional cheats as on the phone, off, under **F1**, **Mods & Cheats**, **Cheats**
 - **Send all to the box:** as on the phone, off, under **F1**, **Gameplay**. Alfonso's idea
+- **End the wait:** as on the phone, **ZL+ZR** held for a second (a controller's triggers, or Tab and T on the keyboard), under
+  **F1**, **Gameplay**
+- **Comforts of the newer games:** as on the phone, each off, under **F1**, **Gameplay**, **Comforts**: **Move to skip the
+  flex**, **B cancels sharpening** and **No time limit on rewards**
 - **Your own cheats and mods:** see [Cheats and mods](#cheats-and-mods-1)
 - Import your save from an emulator or the Android app, and export it to take it there: see [Saves](#saves-1)
 - The game stops while its window is minimized, and goes on where it was when you bring it back (**F1**, **System**,
