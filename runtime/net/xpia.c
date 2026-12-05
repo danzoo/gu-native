@@ -387,6 +387,8 @@ static void exe_leave(Cpu *c) {
 static void step2b(Cpu *c) {
     uint32_t w = c->r[0];
     fnhook_call_original(c, FN_STEP2B);
+    // (a hub open on the local network is up before the server answers its listing: a refusal that comes later)
+    if (sess == 2 && xpl_server_error() == XPL_ERR_VERSION && !refused) server_refusal();
     if (sess == 2) {
         Regs s;
         save(c, &s);
