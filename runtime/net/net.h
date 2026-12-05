@@ -53,6 +53,16 @@ int ldn_hub_status(const char *server, const char *key, int *ms, int *hubs);  //
 bool ldn_server_name(const char *setting, char *out, size_t size);
 void ldn_hub_check(const char *server, const char *key);  // asks the server for its hubs, in a thread
 
+// lanmode.c (crossplay research): MHGU_NET_LAN=1, the game's multiplayer through the engine's own LAN driver
+bool lanmode_on(void);
+void lanmode_init(void);
+#define LAN_OWN_IP 0xA9FE0101u  // 169.254.1.1: this game's address on the LAN driver's network (lanmode_on)
+// xtrace.c (crossplay research): MHGU_XTRACE=<file>, the listed guest functions' calls logged with arguments and results
+void xtrace_init(void);
+// xpia.c (crossplay, MHGU_XPLAY=1): local hubs through the hub server's crossplay link (xplink.c)
+void xpia_init(void);
+bool xpia_on(void);
+
 // vsock.c
 void vsock_deliver(const VPacket *p, const void *data, uint32_t len);  // from the network to the local sockets
 void vsock_peer_gone(uint32_t ip);  // a node left: its TCP connections end

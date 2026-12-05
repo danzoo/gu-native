@@ -1,0 +1,90 @@
+// Crossplay link (the same file in the MHXX port, native/src/net/xplink.h): players of this port's MHGU and of the
+// MHXX port in one hub, through the hub server (server/, any instance) under its link protocol 0x3800.
+//
+// The two games' engines drive their P2P library through one engine object, a command queue (docs/research/
+// crossplay.md). Each port answers the few commands of a local hub itself (create, search, join, leave), the data
+// calls and the station tables, over this link: a star around the hub's host, as the server splices it.
+//
+// The server lists a hub as 0x480 bytes shaped like a NetworkInfo (its five checks); the listing below carries what a
+// game's Join Hub list shows (the hub's own data block, the same in both games) and the host's names.
+//
+// After a splice, both ends speak link frames: u32 size (of what follows), u8 type, payload (little endian):
+//   HELLO   (player -> host)  u8 game, u8 version, u16 0, peer record without the station
+//   WELCOME (host -> player)  u8 your station, u8 count, count x peer record (everyone, the player too)
+//   JOIN    (host -> players) peer record: a player joined
+//   LEAVE   (host -> players) u8 station: a player left
+//   DATA    (both ways)       u8 from, u8 to, u16 0, the engine's batch (up to 0x48c bytes); the host passes on what
+//                             is not for it
+//   BYE     (both ways)       leaving
+//   FULL    (host -> player)  no place
+// A peer record: u8 station, u8 game, u16 0, u64 user id, char name[64], char nick[64] (UTF-8, zero padded).
+// The host is station 0, the players 1.. in the order they come (the lowest free one).
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define XPL_LINK_PROTO 0x3800  // the hub server's link protocol of the crossplay hubs
+#define XPL_INFO_SIZE 0x480
+#define XPL_MAX_HUBS 18
+#define XPL_MAX_PEERS 8
+#define XPL_MAX_DATA 0x600
+
+enum { XPL_GAME_XX = 1, XPL_GAME_GU = 2 };
+enum { XPL_OFF, XPL_CONNECTING, XPL_UP, XPL_FAILED };       // xpl_state
+enum { XPL_EV_JOIN = 0, XPL_EV_LEAVE = 1, XPL_EV_ENDED = 2 };  // xpl_event (ENDED: the link is gone, station -1)
+
+typedef struct {
+    uint8_t station, game;
+    uint64_t uid;
+    char name[64];  // the hunter's name
+    char nick[64];  // the player's account nickname
+} XplPeer;
+
+typedef struct {
+    uint8_t game, max, count, flags;
+    uint64_t uid;          // the host's
+    char name[64], nick[64];
+    uint8_t a50[0x50];     // the host's session block (as its game gave it)
+    uint8_t app[0x104];    // the hub's own data block (the same layout in both games)
+} XplListing;
+
+typedef struct {
+    uint64_t id;  // the server's
+    XplListing l;
+} XplHub;
+
+// Settings: the server ("host" or "host:port", default port 39510) and the matchmaking key ("" none). Logging:
+// a printf-like function of the port's.
+void xpl_config(const char *server, const char *key, void (*log)(const char *fmt, ...));
+const char *xpl_server(void);
+
+// The listing as the server keeps it, and back (false: not a crossplay hub of this link).
+void xpl_listing_encode(const XplListing *l, uint8_t info[XPL_INFO_SIZE]);
+bool xpl_listing_decode(const uint8_t info[XPL_INFO_SIZE], XplListing *l);
+
+// The hub block of one game as the other game's (the same fields; the hub's message is 0x24 bytes in MHGU, 0x1c in
+// MHXX, and what follows it 8 bytes earlier in MHXX).
+void xpl_app_convert(int from_game, int to_game, const uint8_t src[0x104], uint8_t dst[0x104]);
+
+int xpl_list(XplHub *out, int max);  // blocking (up to ~3 s): the hubs listed, or -1 (no server)
+
+bool xpl_host(const XplListing *l, const XplPeer *me);  // starts hosting (async); xpl_state says how it goes
+bool xpl_join(uint64_t hub, const XplPeer *me);         // starts joining (async)
+void xpl_update(const XplListing *l);                    // (host) the hub's data changed: listed again
+void xpl_leave(void);                                     // ends hosting / leaves (BYE), at once
+
+int xpl_state(void);
+int xpl_station(void);                       // mine, -1 none
+int xpl_peers(XplPeer *out, int max);        // everyone in the hub (me too)
+bool xpl_peer(int station, XplPeer *out);
+bool xpl_event(int *kind, int *station);     // the next station event, in order
+bool xpl_send(int to, const void *data, uint32_t len);
+int xpl_recv(int *from, void *buf, uint32_t cap);  // the next batch's length, -1 none
+
+#ifdef __cplusplus
+}
+#endif
