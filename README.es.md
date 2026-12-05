@@ -75,6 +75,8 @@ sincroniza sola: en el teléfono lo hace una app de sincronización gratuita, y 
 - El menú de opciones se usa con el dedo y tiene el estilo visual del juego
 - **Beber y comer más rápido:** dos trucos opcionales, apagados por defecto, en el engranaje, **Mods y trucos**, **Trucos**. Aceleran la animación x1,7 o x2,5, pero no permiten caminar mientras bebes
 - **Enviar todo a la caja:** al terminar una misión, la opción del juego de enviar a la caja de objetos manda todas las recompensas de una vez, como en los juegos más nuevos; lo que no entra en la caja queda en la lista. Apagado por defecto: en el engranaje, **Juego**, **Enviar todo a la caja**. Idea de Alfonso
+- **Terminar la espera:** después de una misión, mantén **ZL+ZR** juntos un segundo para terminar la espera antes de volver (el tiempo para tallar), como si se hubiera acabado. En línea termina cuando todos los cazadores con el port los mantuvieron. En el engranaje, **Juego**, **Terminar la espera (mantener)**: ZL+ZR (por defecto), L+R o No, y **Mantener durante** cuánto tiempo
+- **Comodidades de los juegos más nuevos,** cada una apagada por defecto, en el engranaje, **Juego**, **Comodidades**: **Moverse corta la pose** (después de una bebida o un filete, moverte o cualquier otra acción corta la pose), **B cancela el afilado** (B rueda y deja de afilar) y **Recompensas sin tiempo** (la pantalla de recompensas no cuenta hacia atrás). Mantener A para recolectar una y otra vez lo hace el propio juego: mantenlo en un punto de recolección
 - **Caja de suministros sin espera:** en una misión, cada objeto pasa a la bolsa al instante y se puede sacar el siguiente enseguida (antes era medio segundo cada uno). Las reglas del juego no cambian: el lugar en la bolsa, el máximo por objeto, y en línea el anfitrión sigue repartiendo cada objeto. Siempre activo. Idea de Alfonso
 - **Árbol de armas en la herrería:** mientras la herrería muestra un arma (Forjar o Mejorar), un botón redondo en el borde izquierdo, o el clic de la palanca derecha, abre el árbol de esa arma sobre el juego: las que tienes (en la caja o equipada), las anteriores y el paso siguiente de cada una como "?". Solo consulta: se forja en la herrería. **Controles**, **Botones en la pantalla**, **Botón del árbol de armas** saca el botón de la pantalla
 - **Un acceso directo con tu propia imagen:** en el engranaje, **Sistema**, **Acceso directo en el inicio** pone el juego en tu pantalla de inicio con la imagen y el nombre que elijas. El ícono propio de la app queda como está
@@ -682,6 +684,10 @@ copia, con el propio programa: ábrelo, elige tu carpeta del juego y pulsa **Cre
   cierran cada ventana
 - **Beber y comer más rápido:** los mismos dos trucos opcionales que en el teléfono, apagados, en **F1**, **Mods y trucos**, **Trucos**
 - **Enviar todo a la caja:** como en el teléfono, apagado, en **F1**, **Juego**. Idea de Alfonso
+- **Terminar la espera:** como en el teléfono, **ZL+ZR** mantenidos un segundo (los gatillos de un mando, o Tab y T en el
+  teclado), en **F1**, **Juego**
+- **Comodidades de los juegos más nuevos:** como en el teléfono, cada una apagada, en **F1**, **Juego**, **Comodidades**:
+  **Moverse corta la pose**, **B cancela el afilado** y **Recompensas sin tiempo**
 - **Tus propios trucos y mods:** mira [Trucos y mods](#trucos-y-mods-1)
 - Importa tu partida desde un emulador o desde la app de Android, y expórtala para llevarla ahí: mira [Partidas](#partidas-1)
 - El juego se detiene mientras su ventana está minimizada, y sigue donde estaba cuando la vuelves a abrir (**F1**,

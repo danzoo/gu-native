@@ -79,7 +79,7 @@ static void fill_state(Cpu *c) {
     memcpy(s, &n, 8);
     if (id != 0) return;  // docked: only player 1
     int32_t st[4];
-    uint64_t b = input_npad_state(st);
+    uint64_t b = questend_pad(input_npad_state(st));
     int32_t lx = st[0], ly = st[1], rx = st[2], ry = st[3];
     memcpy(s + 8, &b, 8);
     memcpy(s + 16, &lx, 4);
