@@ -11,14 +11,19 @@
 // game's Join Hub list shows (the hub's own data block, the same in both games) and the host's names.
 //
 // After a splice (or a LAN connection), both ends speak link frames: u32 size (of what follows), u8 type, payload (little endian):
-//   HELLO   (player -> host)  u8 game, u8 version, u16 0, peer record without the station
-//   WELCOME (host -> player)  u8 your station, u8 count, count x peer record (everyone, the player too)
+//   HELLO   (player -> host)  u8 game, u8 version (2), u16 0, peer record without the station, room[16] (the
+//                             matchmaking key's hash: the host's must match)
+//   WELCOME (host -> player)  u8 your station (1..), u8 count, count x peer record (everyone, the player too)
 //   JOIN    (host -> players) peer record: a player joined
 //   LEAVE   (host -> players) u8 station: a player left
 //   DATA    (both ways)       u8 from, u8 to, u16 0, the engine's batch (up to 0x48c bytes); the host passes on what
 //                             is not for it
 //   BYE     (both ways)       leaving
 //   FULL    (host -> player)  no place
+//   PING    (both ways)       nothing: sent after 5 s without another frame; a link quiet for 20 s is gone (a phone
+//                             whose Wi-Fi or battery went sends no FIN), and so is one that can't take a frame for 8 s
+// The stations and the senders a player gets are checked against the hub's tables; a host takes at most 4 connections
+// without HELLO and 12 links in all, and on the LAN only from local networks' addresses.
 // A peer record: u8 station, u8 game, u16 0, u64 user id, char name[64], char nick[64] (UTF-8, zero padded).
 // The host is station 0, the players 1.. in the order they come (the lowest free one).
 #pragma once

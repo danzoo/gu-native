@@ -158,7 +158,10 @@ static void station_join(Cpu *c, uint32_t w, const XplPeer *p) {
     if (p->game == XPL_GAME_XX) {  // (1.0.3: who of the hub plays MHXX, over the game)
         bool es = config_language() == 1;
         char text[160];
-        snprintf(text, sizeof text, es ? "%s juega MHXX." : "%s plays MHXX.", p->name);
+        if (strcmp(p->name, "Hunter"))  // (the MHXX port names its players only when they host: "Hunter" otherwise)
+            snprintf(text, sizeof text, es ? "%s juega MHXX." : "%s plays MHXX.", p->name);
+        else
+            snprintf(text, sizeof text, "%s", es ? "Entró un jugador de MHXX." : "A player of MHXX joined.");
         overlay_notice(es ? "Jugar con jugadores de MHXX" : "Play with MHXX players", text);
     }
 }
@@ -212,16 +215,14 @@ static void live_server(void) {
     xpl_config(name, getenv("MHGU_XPLAY_KEY"), NULL);
 }
 // (1.0.3) No hub server is asked until the notice about playing online is closed, as for the port's own hubs (ldn.c
-// online_ok): a search or a hub waits for it up to wait_ms
-static bool online_ok(int wait_ms) {
-    if (env_server || !xpl_server()[0]) return true;  // (no hub server: nothing to ask about)
-    for (uint64_t end = plat_now_ns() + (uint64_t)wait_ms * 1000000ull;;) {
-        if (settings_panel_online_ok(xpl_server())) return true;
-        if (plat_now_ns() >= end) break;
-        plat_sleep_until_ns(plat_now_ns() + 100000000ull);
-    }
-    xlog("[xplay] hub server %s: not asked until the notice about playing online is closed\n", xpl_server());
-    return false;
+// online_ok): until then a hub or a search stays on the local network, which doesn't reach the internet, and the notice
+// is asked for (settings_panel_online_ok shows it once)
+static void online_or_lan(void) {
+    if (env_server || !xpl_server()[0]) return;  // (no hub server: nothing to ask about)
+    if (settings_panel_online_ok(xpl_server())) return;
+    xlog("[xplay] hub server %s: not asked until the notice about playing online is closed: the local network only for now\n",
+         xpl_server());
+    xpl_config("off", getenv("MHGU_XPLAY_KEY"), NULL);
 }
 
 // (1.0.3) A hub server that answers but doesn't take the crossplay link (its ERROR "version": an older server that
@@ -255,10 +256,7 @@ static void exe_host(Cpu *c) {
     uint32_t w = c->r[0];
     if (pending != 0x25) {
         live_server();
-        if (!online_ok(60000)) {
-            finish(c, w, RES_FAIL);
-            return;
-        }
+        online_or_lan();
         XplListing l;
         memset(&l, 0, sizeof l);
         l.game = XPL_GAME_GU;
@@ -305,7 +303,8 @@ static void exe_search(Cpu *c) {
     static XplHub hubs[XPL_MAX_HUBS];
     live_server();
     lan_lock_set(true);  // (before the probe: the search's own window; lan_lock_update puts it back after)
-    int n = online_ok(60000) ? xpl_list(hubs, XPL_MAX_HUBS) : 0;
+    online_or_lan();
+    int n = xpl_list(hubs, XPL_MAX_HUBS);
     lan_lock_update();
     server_refusal();
     if (n < 0) n = 0;

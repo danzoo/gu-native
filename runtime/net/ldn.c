@@ -1317,9 +1317,11 @@ static void station_leave(void) {  // (caller: not holding L.mu)
 #include <ifaddrs.h>
 #include <jni.h>
 #include <net/if.h>
+#include <pthread.h>
 // Android's Wi-Fi drops broadcasts to save battery unless an app asks otherwise: on while the local play service is up
 // (GameActivity.lanSearch), and (1.0.3) while Play with MHXX players is on (xplink.c's LAN hubs: ldn_lan_wifi_xplay)
 static bool lw_ldn, lw_xplay;
+static pthread_mutex_t lw_mu = PTHREAD_MUTEX_INITIALIZER;  // (the two are set from different threads: the lock in order)
 static void lan_wifi_set(bool on) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
@@ -1332,12 +1334,16 @@ static void lan_wifi_set(bool on) {
     (*env)->DeleteLocalRef(env, act);
 }
 static void lan_wifi(bool on) {
+    pthread_mutex_lock(&lw_mu);
     lw_ldn = on;
     lan_wifi_set(lw_ldn || lw_xplay);
+    pthread_mutex_unlock(&lw_mu);
 }
 void ldn_lan_wifi_xplay(bool on) {
+    pthread_mutex_lock(&lw_mu);
     lw_xplay = on;
     lan_wifi_set(lw_ldn || lw_xplay);
+    pthread_mutex_unlock(&lw_mu);
 }
 // The probe to each network's own broadcast address as well: 255.255.255.255 follows the default route, and on a phone
 // that can be mobile data, or nothing when it is the Wi-Fi hotspot

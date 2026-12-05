@@ -110,7 +110,7 @@ static uint32_t quest_no(void) {
 // many of the others heard have asked, of how many
 static bool agreed(uint64_t now, int me, uint32_t quest, int *asked, int *of) {
     *asked = *of = 0;
-    if (!ldn_net_up()) return true;
+    if (!ldn_net_up() && !xpia_on()) return true;  // (1.0.3: a crossplay hub isn't the local play service's)
     int n = hunters();
     if (ldn_crossplay_vanilla()) return n <= 1;
     if (n > 1 && now - E.began < PEERS_NS) return false;
@@ -175,7 +175,7 @@ static void end_update(Cpu *c) {
                 E.asked = true;
                 LOG("[questend] %s held %.1f s: asking to end the wait (%d left, phase %u; %d hunter(s) in the quest%s)\n",
                     mode_cfg == END_WAIT_L_R ? "L+R" : "ZL+ZR", (double)hold, (int)left, phase, hunters(),
-                    ldn_net_up() ? ", online" : "");
+                    ldn_net_up() || xpia_on() ? ", online" : "");
                 send_vote(now, me, quest, true);
             }
         } else {
@@ -200,7 +200,7 @@ static void end_update(Cpu *c) {
                      asked, of);
             overlay_notice(es ? "Terminar la espera" : "End the wait", text);
             E.told = asked;
-        } else if (!of && E.told != -2 && ldn_net_up() && ldn_crossplay_vanilla()) {  // (emulators in the quest)
+        } else if (!of && E.told != -2 && (ldn_net_up() || xpia_on()) && ldn_crossplay_vanilla()) {  // (emulators in the quest)
             bool es = config_language() == 1;
             if (xpia_on())  // (1.0.3: the MHXX port's players, Play with MHXX players)
                 overlay_notice(es ? "Terminar la espera" : "End the wait",

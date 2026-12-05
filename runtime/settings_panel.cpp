@@ -1859,7 +1859,7 @@ void play_with_mhxx_row(std::vector<Row> &r) {
                        "emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el juego funciona como "
                        "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
                        "de la Aldea en la sala quedan apagados. En la misma Wi-Fi las salas también se encuentran sin "
-                       "servidor; con el servidor en Apagado, solo ahí. Desde el próximo inicio.");
+                       "servidor; con el servidor en Ninguno, solo ahí. Desde el próximo inicio.");
     if (xpia_server_refused())  // (the hub server answered that it doesn't take the crossplay link: runtime/net/xpia.c)
         note(r, "xplay.mhxx.refused",
              xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",

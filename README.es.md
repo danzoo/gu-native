@@ -566,9 +566,10 @@ teléfonos y PC) en las mismas salas:
 2. En la misma Wi-Fi las salas se encuentran sin servidor de salas. Por internet todos necesitan el mismo **Servidor de
    salas**, y tiene que alojar salas de juego cruzado: el que trae la app (un servidor de la comunidad) por ahora solo
    lista las de MHGU, y un aviso lo dice; elige en **Servidor de salas** uno que las aloje. Con **Servidor de salas** en
-   **Apagado**, solo la misma Wi-Fi. La **Clave de emparejamiento** no se usa para estas salas: MHXX no tiene.
+   **Ninguno: solo tu red local**, las salas quedan en la misma Wi-Fi. La **Clave de emparejamiento** no se usa para
+   estas salas: MHXX no tiene.
 3. Juega como en [Jugar en línea, paso a paso](#jugar-en-línea-paso-a-paso): uno crea la sala, los demás la buscan y entran.
-   El anfitrión puede estar en cualquiera de los dos juegos. Un aviso nombra a cada jugador de MHXX que entra.
+   El anfitrión puede estar en cualquiera de los dos juegos. Un aviso dice cuándo entra un jugador de MHXX.
 4. Misiones: el anfitrión publica una en el mostrador, los demás se unen en el **tablón de misiones** y eligen **Listo**
    en la puerta de salida, y el anfitrión sale último.
 
