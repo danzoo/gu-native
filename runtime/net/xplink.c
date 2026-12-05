@@ -321,6 +321,7 @@ void xpl_app_convert(int from, int to, const uint8_t *src, uint8_t *dst) {
 static struct { uint64_t id; struct sockaddr_in a; } lan_found[XPL_MAX_HUBS];  // (the last search's LAN hubs)
 static int lan_n;
 static pthread_mutex_t lan_mu = PTHREAD_MUTEX_INITIALIZER;
+static volatile int lan_searching;  // (searches running now: xpl_lan_wanted)
 
 static void lan_head(uint8_t *p, const char *magic) {
     uint16_t v = LAN_VERSION, lp = XPL_LINK_PROTO;
@@ -466,6 +467,7 @@ int xpl_list(XplHub *out, int max) {
     lan_head(probe, "XPLQ");
     uint64_t nonce = now_ms() * 0x9e3779b97f4a7c15ull;
     memcpy(probe + 24, &nonce, 8);
+    lan_searching++;
     xsock u = lan_search_open();
     uint64_t until = now_ms() + LAN_WAIT_MS;
     if (u != XBAD) lan_probe(u, probe);
@@ -504,6 +506,7 @@ int xpl_list(XplHub *out, int max) {
         k = lan_collect(u, probe, until, out, k, max);
         xclose(u);
     }
+    lan_searching--;
     return k || server_ok || !g_server[0] ? k : -1;
 }
 
@@ -1109,6 +1112,7 @@ void xpl_leave(void) {
     pthread_mutex_unlock(&mu);
 }
 int xpl_state(void) { return st; }
+bool xpl_lan_wanted(void) { return lan_port != 0 || lan_searching > 0; }
 int xpl_station(void) { return me; }
 int xpl_peers(XplPeer *out, int max) {
     pthread_mutex_lock(&mu);

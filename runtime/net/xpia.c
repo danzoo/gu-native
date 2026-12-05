@@ -242,6 +242,14 @@ static void server_refusal(void) {
     if (xpl_server_error() >= 0) refused = now;  // (no answer: as it was)
 }
 
+// (1.0.3, Android) The Wi-Fi's multicast lock only while a hub is open on the local network (it must hear the searches'
+// broadcasts) or a search runs (xplink.c xpl_lan_wanted), as the port's own LAN search does: not in menus or alone
+static int lock_held = -1;
+static void lan_lock_set(bool on) {
+    if ((int)on != lock_held) ldn_lan_wifi_xplay(on), lock_held = on;
+}
+static void lan_lock_update(void) { lan_lock_set(xpl_lan_wanted()); }
+
 // ---- the executors
 static void exe_host(Cpu *c) {
     uint32_t w = c->r[0];
@@ -268,6 +276,7 @@ static void exe_host(Cpu *c) {
         pending = 0x25;
         sess = 1;
         xpl_host(&l, &me);
+        lan_lock_update();
         xlog("[xplay] creating a crossplay hub on %s (up to %u)\n", xpl_server(), l.max);
         return;  // (the worker runs the command again next pass)
     }
@@ -278,6 +287,7 @@ static void exe_host(Cpu *c) {
         sess = 0;
         server_refusal();
         xpl_leave();
+        lan_lock_update();
         xlog("[xplay] the hub could not be created\n");
         finish(c, w, RES_FAIL);
         return;
@@ -294,7 +304,9 @@ static void exe_search(Cpu *c) {
     uint32_t w = c->r[0];
     static XplHub hubs[XPL_MAX_HUBS];
     live_server();
+    lan_lock_set(true);  // (before the probe: the search's own window; lan_lock_update puts it back after)
     int n = online_ok(60000) ? xpl_list(hubs, XPL_MAX_HUBS) : 0;
+    lan_lock_update();
     server_refusal();
     if (n < 0) n = 0;
     uint32_t max = LD32(w + 0x21cecu);  // (the search's maximum, req26's r1)
@@ -357,6 +369,7 @@ static void exe_join(Cpu *c) {
     if (s != XPL_UP) {
         sess = 0;
         xpl_leave();
+        lan_lock_update();
         finish(c, w, RES_FAIL);
         return;
     }
@@ -374,6 +387,7 @@ static void exe_leave(Cpu *c) {
     sess = 0;
     pending = 0;
     xpl_leave();
+    lan_lock_update();
     ST8(w + W_MYST, 0xfd);
     ST8(w + W_INSESS, 0);
     for (int st = 0; st < 32; st++)
@@ -389,6 +403,7 @@ static void step2b(Cpu *c) {
     fnhook_call_original(c, FN_STEP2B);
     // (a hub open on the local network is up before the server answers its listing: a refusal that comes later)
     if (sess == 2 && xpl_server_error() == XPL_ERR_VERSION && !refused) server_refusal();
+    lan_lock_update();  // (a hub that ended by itself: the lock goes)
     if (sess == 2) {
         Regs s;
         save(c, &s);
@@ -559,7 +574,6 @@ void xpia_init(void) {
     fnhook_set(FN_CHAT_WRITE, hle_register("xplay:chat", chat_write));
     fnhook_set(FN_RPC_SEND, hle_register("xplay:rpc", rpc_send));
     on = true;
-    ldn_lan_wifi_xplay(true);  // (Android: the LAN's crossplay hubs need the Wi-Fi's broadcasts, ldn.c)
     LOG("[xplay] crossplay hubs on (%s): hub server %s, link 0x%x, player id %016llx\n",
         env ? "MHGU_XPLAY" : "Play with MHXX players", xpl_server(), XPL_LINK_PROTO, (unsigned long long)my_uid);
 }
