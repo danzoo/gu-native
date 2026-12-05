@@ -541,6 +541,31 @@ on your device for 5 minutes. A line is up to 200 characters.
 Adjustable monster HP (gear, **Gameplay**, **Monster health**) and Village quests in the Hub (gear, **Multiplayer**, **In the hub**) come from MHGURecomp, the project this
 one is based on. They haven't been fully tested on Android yet.
 
+#### Play with MHXX players
+
+Players of this app can play with players of the MHXX port (Monster Hunter XX 1.4, the game MHGU comes from, on phones and
+PCs) in the same hubs:
+
+1. Under the gear, **Multiplayer**: **Play online with** on **This app's hubs** (as the app comes) and **Play with MHXX
+   players** on. Save and start the game again. The MHXX players turn on **Play with MHGU players** in their
+   **Multiplayer** and start again too.
+2. On the same Wi-Fi the hubs meet with no hub server. Over the internet everyone needs the same **Hub server**, and it must
+   host crossplay hubs: the one the app comes with (a community server) only lists MHGU's for now, and a notice says so;
+   choose one that hosts them in **Hub server**. With **Hub server** on **Off**, only the same Wi-Fi. The **Matchmaking
+   key** isn't used for these hubs: MHXX has none.
+3. Play as in [Play online, step by step](#play-online-step-by-step): one player creates the hub, the others search for it
+   and join it. The host can be on either game. A notice names each MHXX player who joins.
+4. Quests: the host posts one at the counter, the others join it at the **Quest Board** and choose **Ready** at the
+   Departure Gate, and the host departs last.
+
+While it is on, these hubs go through the crossplay link: players who have it off (and older versions of the app) don't
+see them, and you don't see theirs; turn it off to play with them again. The game plays as the original: **Sync small
+monsters**, the monster HP settings and **Village quests in Hub** are off (greyed in the menu). Everyone needs version
+1.4.0 of MHGU, and the MHXX players XX 1.4 (XX 1.0 and Generations don't play with MHGU).
+
+Tested on PCs (MHGU and MHXX together, through a hub server and on the same network with no server): hubs, quests from
+start to end with carving and rewards, groups of 3 and 4, players who leave; and with MHXX on a phone in a PC's hub.
+
 ### Where things are kept
 
 | What | Where |
@@ -958,7 +983,8 @@ From **F1**, **System**, **Your game**:
 
 Local play and hubs over the internet work as on the phone, with the same code and the same settings, under **F1**,
 **Multiplayer**: see [Play online, step by step](#play-online-step-by-step), [Local play](#local-play),
-[Over the internet](#over-the-internet) and [Crossplay with emulators](#crossplay-with-emulators). In town, press ZL
+[Over the internet](#over-the-internet), [Crossplay with emulators](#crossplay-with-emulators) and
+[Play with MHXX players](#play-with-mhxx-players). In town, press ZL
 (Tab) and choose **Connect**.
 
 - **Create Hub** is confirmed with X: R on a keyboard.

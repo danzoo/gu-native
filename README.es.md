@@ -555,6 +555,32 @@ en tu dispositivo por 5 minutos. Una línea tiene hasta 200 caracteres.
 La vida de los monstruos ajustable (engranaje, **Juego**, **Vida de los monstruos**) y las misiones de aldea en sala (engranaje, **Multijugador**, **En la sala**) vienen de
 MHGURecomp, el proyecto en el que se basa este. Todavía no se probaron a fondo en Android.
 
+#### Jugar con jugadores de MHXX
+
+Los jugadores de esta app pueden jugar con los del port de MHXX (Monster Hunter XX 1.4, el juego del que viene MHGU, en
+teléfonos y PC) en las mismas salas:
+
+1. En el engranaje, **Multijugador**: **Jugar en línea con** en **Las salas de esta app** (como viene) y **Jugar con
+   jugadores de MHXX** activado. Guarda y vuelve a iniciar el juego. Los jugadores de MHXX activan **Jugar con jugadores de
+   MHGU** en su **Multijugador** y también vuelven a iniciar.
+2. En la misma Wi-Fi las salas se encuentran sin servidor de salas. Por internet todos necesitan el mismo **Servidor de
+   salas**, y tiene que alojar salas de juego cruzado: el que trae la app (un servidor de la comunidad) por ahora solo
+   lista las de MHGU, y un aviso lo dice; elige en **Servidor de salas** uno que las aloje. Con **Servidor de salas** en
+   **Apagado**, solo la misma Wi-Fi. La **Clave de emparejamiento** no se usa para estas salas: MHXX no tiene.
+3. Juega como en [Jugar en línea, paso a paso](#jugar-en-línea-paso-a-paso): uno crea la sala, los demás la buscan y entran.
+   El anfitrión puede estar en cualquiera de los dos juegos. Un aviso nombra a cada jugador de MHXX que entra.
+4. Misiones: el anfitrión publica una en el mostrador, los demás se unen en el **tablón de misiones** y eligen **Listo**
+   en la puerta de salida, y el anfitrión sale último.
+
+Mientras está activado, estas salas van por el enlace de juego cruzado: quienes lo tienen apagado (y las versiones
+anteriores de la app) no las ven, ni tú las suyas; apágalo para volver a jugar con ellos. El juego funciona como el
+original: **Sincronizar monstruos pequeños**, los ajustes de vida de los monstruos y **Misiones de aldea en sala** quedan
+apagados (en gris en el menú). Todos necesitan la versión 1.4.0 de MHGU, y los jugadores de MHXX la XX 1.4 (la XX 1.0 y
+Generations no juegan con MHGU).
+
+Probado en PC (MHGU y MHXX juntos, por un servidor y en la misma red sin servidor): salas, misiones de principio a fin
+con tallado y recompensas, grupos de 3 y 4, jugadores que se van; y con MHXX en un teléfono en la sala de una PC.
+
 ### Dónde se guarda cada cosa
 
 | Qué | Dónde |
@@ -990,7 +1016,8 @@ Desde **F1**, **Sistema**, **Tu partida**:
 
 El juego local y las salas por internet funcionan como en el teléfono, con el mismo código y las mismas opciones, en **F1**,
 **Multijugador**: mira [Jugar en línea, paso a paso](#jugar-en-línea-paso-a-paso), [Juego local](#juego-local),
-[Por internet](#por-internet) y [Juego cruzado con emuladores](#juego-cruzado-con-emuladores). En el pueblo, presiona
+[Por internet](#por-internet), [Juego cruzado con emuladores](#juego-cruzado-con-emuladores) y
+[Jugar con jugadores de MHXX](#jugar-con-jugadores-de-mhxx). En el pueblo, presiona
 ZL (Tab) y elige **Connect**.
 
 - **Create Hub** se confirma con X: R en el teclado.
