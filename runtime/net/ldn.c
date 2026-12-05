@@ -1318,8 +1318,9 @@ static void station_leave(void) {  // (caller: not holding L.mu)
 #include <jni.h>
 #include <net/if.h>
 // Android's Wi-Fi drops broadcasts to save battery unless an app asks otherwise: on while the local play service is up
-// (GameActivity.lanSearch)
-static void lan_wifi(bool on) {
+// (GameActivity.lanSearch), and (1.0.3) while Play with MHXX players is on (xplink.c's LAN hubs: ldn_lan_wifi_xplay)
+static bool lw_ldn, lw_xplay;
+static void lan_wifi_set(bool on) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
     if (!act) return;
@@ -1329,6 +1330,14 @@ static void lan_wifi(bool on) {
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (cls) (*env)->DeleteLocalRef(env, cls);
     (*env)->DeleteLocalRef(env, act);
+}
+static void lan_wifi(bool on) {
+    lw_ldn = on;
+    lan_wifi_set(lw_ldn || lw_xplay);
+}
+void ldn_lan_wifi_xplay(bool on) {
+    lw_xplay = on;
+    lan_wifi_set(lw_ldn || lw_xplay);
 }
 // The probe to each network's own broadcast address as well: 255.255.255.255 follows the default route, and on a phone
 // that can be mobile data, or nothing when it is the Wi-Fi hotspot
@@ -1350,6 +1359,7 @@ static void probe_networks(hsock u, const uint8_t *probe, size_t size, struct so
 }
 #else
 static void lan_wifi(bool on) { (void)on; }
+void ldn_lan_wifi_xplay(bool on) { (void)on; }
 #ifdef _WIN32
 // A desktop's the same way: 255.255.255.255 leaves by one adapter, which next to a VPN's or a virtual machine's can be
 // the wrong one (a PC and a phone on the same router did not find each other's hubs)

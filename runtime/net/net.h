@@ -63,6 +63,7 @@ void xtrace_init(void);
 void xpia_init(void);
 bool xpia_on(void);
 bool xpia_server_refused(void);  // (1.0.3) the hub server answered that it doesn't take the crossplay link
+void ldn_lan_wifi_xplay(bool on);  // (1.0.3, ldn.c) Android: the Wi-Fi's broadcasts kept on for the LAN's crossplay hubs
 
 // vsock.c
 void vsock_deliver(const VPacket *p, const void *data, uint32_t len);  // from the network to the local sockets

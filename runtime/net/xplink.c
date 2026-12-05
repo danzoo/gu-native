@@ -1,4 +1,5 @@
-// Crossplay link through the hub server (xplink.h). The same file in both ports.
+// Crossplay link through the hub server, or straight between the games on the same local network (xplink.h). The same
+// file in both ports.
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -8,6 +9,8 @@ typedef SOCKET xsock;
 #define xclose closesocket
 #else
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -233,7 +236,9 @@ static void header(uint8_t *h) {
 
 void xpl_config(const char *server, const char *key, void (*log)(const char *fmt, ...)) {
     if (log) g_log = log;
-    if (server && *server) snprintf(g_server, sizeof g_server, "%s", server);
+    if (server && (!*server || ((server[0] | 0x20) == 'o' && (server[1] | 0x20) == 'f' && (server[2] | 0x20) == 'f' && !server[3])))
+        g_server[0] = 0;  // ("" or "off": no hub server, the local network only)
+    else if (server) snprintf(g_server, sizeof g_server, "%s", server);
     memset(g_room, 0, sizeof g_room);
     while (key && *key == ' ') key++;
     if (key && *key) {
@@ -298,34 +303,201 @@ void xpl_app_convert(int from, int to, const uint8_t *src, uint8_t *dst) {
     memcpy(dst + 0x100, src + 0x100, 4);  // (the data's size: 0xac in both)
 }
 
-int xpl_list(XplHub *out, int max) {
-    static uint8_t buf[4 + XPL_MAX_HUBS * (8 + XPL_INFO_SIZE) + 64];
-    xsock s = connect_server(2500);
-    if (s == XBAD) {
-        g_srv_err = -1;
-        XLOG("[xplay] can't reach the hub server %s\n", g_server);
-        return -1;
+// ---- the local network (LAN direct mode): on the same Wi-Fi the games meet with no hub server. A host listens on TCP
+// (LAN_TCP, or the next free of 8: several hosts on one machine) and answers a search's UDP broadcast on LAN_UDP with
+// its listing; a search sends the probe to every network's broadcast address and to this machine, takes the answers for
+// LAN_WAIT_MS while it asks the server, and lists them with the server's (one hub found both ways: the LAN's, direct);
+// a join of a hub found on the LAN connects to the address its answer came from, and both ends speak the link frames
+// above as after a splice. Only the probe's link protocol and matchmaking key are answered: the port's other games,
+// older versions and the port's own LAN search use other ports and magic, so they never see these packets.
+//   probe  (UDP)  "XPLQ", u16 LAN_VERSION, u16 link protocol, room[16], u64 nonce
+//   answer (UDP)  "XPLA", u16 LAN_VERSION, u16 link protocol, room[16], u16 TCP port, u16 0, u64 hub id, the listing
+#define LAN_UDP 39519
+#define LAN_TCP 39520
+#define LAN_VERSION 1
+#define LAN_PROBE 32
+#define LAN_ANSWER (40 + XPL_INFO_SIZE)
+#define LAN_WAIT_MS 900
+static struct { uint64_t id; struct sockaddr_in a; } lan_found[XPL_MAX_HUBS];  // (the last search's LAN hubs)
+static int lan_n;
+static pthread_mutex_t lan_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void lan_head(uint8_t *p, const char *magic) {
+    uint16_t v = LAN_VERSION, lp = XPL_LINK_PROTO;
+    memcpy(p, magic, 4);
+    memcpy(p + 4, &v, 2);
+    memcpy(p + 6, &lp, 2);
+    memcpy(p + 8, g_room, 16);
+}
+static bool lan_head_ok(const uint8_t *p, const char *magic) {
+    uint16_t v, lp;
+    memcpy(&v, p + 4, 2);
+    memcpy(&lp, p + 6, 2);
+    return !memcmp(p, magic, 4) && v == LAN_VERSION && lp == XPL_LINK_PROTO && !memcmp(p + 8, g_room, 16);
+}
+static void nonblocking(xsock s, bool on) {
+#ifdef _WIN32
+    u_long nb = on;
+    ioctlsocket(s, FIONBIO, &nb);
+#else
+    fcntl(s, F_SETFL, on ? fcntl(s, F_GETFL) | O_NONBLOCK : fcntl(s, F_GETFL) & ~O_NONBLOCK);
+#endif
+}
+// The probe to 255.255.255.255 (the default route's network), to each network's own broadcast address (beside a VPN's
+// or a virtual machine's adapter 255.255.255.255 can leave by the wrong one; on a phone it can be mobile data) and to
+// this machine (127.0.0.1: a host on the same PC whatever the networks)
+static int lan_probe(xsock u, const uint8_t *probe) {
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(LAN_UDP);
+    int sent = 0;
+    to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    sent += sendto(u, (const char *)probe, LAN_PROBE, 0, (struct sockaddr *)&to, sizeof to) == LAN_PROBE;
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sent += sendto(u, (const char *)probe, LAN_PROBE, 0, (struct sockaddr *)&to, sizeof to) == LAN_PROBE;
+#ifdef _WIN32
+    INTERFACE_INFO list[32];
+    DWORD bytes = 0;
+    if (WSAIoctl(u, SIO_GET_INTERFACE_LIST, NULL, 0, list, sizeof list, &bytes, NULL, NULL) != SOCKET_ERROR)
+        for (DWORD i = 0; i < bytes / sizeof list[0]; i++) {
+            const INTERFACE_INFO *f = &list[i];
+            if (!(f->iiFlags & IFF_UP) || !(f->iiFlags & IFF_BROADCAST) || (f->iiFlags & IFF_LOOPBACK) ||
+                f->iiAddress.Address.sa_family != AF_INET)
+                continue;
+            to.sin_addr.s_addr = f->iiAddress.AddressIn.sin_addr.s_addr | ~f->iiNetmask.AddressIn.sin_addr.s_addr;
+            sent += sendto(u, (const char *)probe, LAN_PROBE, 0, (struct sockaddr *)&to, sizeof to) == LAN_PROBE;
+        }
+#else
+    struct ifaddrs *all = NULL;
+    if (!getifaddrs(&all)) {
+        for (struct ifaddrs *i = all; i; i = i->ifa_next) {
+            if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_BROADCAST) ||
+                !(i->ifa_flags & IFF_UP) || !i->ifa_broadaddr)
+                continue;
+            to.sin_addr = ((struct sockaddr_in *)(void *)i->ifa_broadaddr)->sin_addr;
+            sent += sendto(u, (const char *)probe, LAN_PROBE, 0, (struct sockaddr *)&to, sizeof to) == LAN_PROBE;
+        }
+        freeifaddrs(all);
     }
-    uint8_t h[HDR], type = 0;
-    header(h);
-    set_timeout(s, 3000);
-    int n = frame_send(s, S_LIST, h, HDR, NULL, 0) ? frame_recv(s, &type, buf, sizeof buf) : -1;
-    xclose(s);
-    server_answer(n, type, buf, S_HUBS);
-    if (n < 4 || type != S_HUBS) {
-        XLOG("[xplay] the hub server gave no list (%d, type %u%s)\n", n, n >= 0 ? type : 0,
-             g_srv_err == XPL_ERR_VERSION ? ": it doesn't take the crossplay link" : "");
-        return -1;
+#endif
+    return sent;
+}
+static xsock lan_search_open(void) {
+    net_init();
+    xsock u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (u == XBAD) return XBAD;
+    int one = 1;
+    setsockopt(u, SOL_SOCKET, SO_BROADCAST, (const char *)&one, sizeof one);
+    struct sockaddr_in me;
+    memset(&me, 0, sizeof me);
+    me.sin_family = AF_INET;
+    if (bind(u, (struct sockaddr *)&me, sizeof me)) {  // (any port: the answers come back to it)
+        xclose(u);
+        return XBAD;
     }
-    uint32_t count;
-    memcpy(&count, buf, 4);
-    int k = 0;
-    for (uint32_t i = 0; i < count && k < max && 4 + (i + 1) * (8 + XPL_INFO_SIZE) <= (uint32_t)n; i++) {
-        const uint8_t *e = buf + 4 + i * (8 + XPL_INFO_SIZE);
-        memcpy(&out[k].id, e, 8);
-        if (xpl_listing_decode(e + 8, &out[k].l)) k++;
+    return u;
+}
+// The answers to the probe until `until` (ms), as hubs after the k already in out (the server's): a host the server
+// listed too is kept once, its LAN entry (direct). Returns the new count.
+static int lan_collect(xsock u, const uint8_t *probe, uint64_t until, XplHub *out, int k, int max) {
+    static uint8_t a[LAN_ANSWER + 16];
+    uint64_t again = now_ms() + 300;
+    for (;;) {
+        uint64_t now = now_ms();
+        if (now >= until) break;
+        if (again && now >= again) {  // (a second probe: a sleeping phone's Wi-Fi takes a broadcast late)
+            lan_probe(u, probe);
+            again = 0;
+        }
+        uint64_t to_ms = (again && again < until ? again : until) - now;
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(u, &rd);
+        struct timeval tv = {(long)(to_ms / 1000), (long)(to_ms % 1000) * 1000};
+        if (select((int)u + 1, &rd, NULL, NULL, &tv) <= 0) continue;
+        struct sockaddr_in from;
+        socklen_t fl = sizeof from;
+        int n = recvfrom(u, (char *)a, sizeof a, 0, (struct sockaddr *)&from, &fl);
+        if (n != LAN_ANSWER || !lan_head_ok(a, "XPLA")) continue;
+        uint16_t port;
+        uint64_t id;
+        memcpy(&port, a + 24, 2);
+        memcpy(&id, a + 28, 8);
+        XplListing l;
+        if (!port || !xpl_listing_decode(a + 40, &l)) continue;
+        int at = -1;
+        for (int i = 0; i < k; i++)
+            if (out[i].l.uid == l.uid) at = i;  // (the same host: on the server too, or a second answer)
+        pthread_mutex_lock(&lan_mu);
+        bool known = false;
+        for (int i = 0; i < lan_n; i++) known |= lan_found[i].id == id;
+        if (!known && lan_n < XPL_MAX_HUBS) {
+            lan_found[lan_n].id = id;
+            lan_found[lan_n].a = from;
+            lan_found[lan_n].a.sin_port = htons(port);
+            lan_n++;
+        }
+        pthread_mutex_unlock(&lan_mu);
+        if (at < 0 && k < max) at = k++;
+        if (at < 0) continue;
+        if (out[at].id != id && !known)
+            XLOG("[xplay] found on the local network: %s's hub at %s:%u\n", l.name, inet_ntoa(from.sin_addr), port);
+        out[at].id = id, out[at].l = l;
     }
     return k;
+}
+
+int xpl_list(XplHub *out, int max) {
+    static uint8_t buf[4 + XPL_MAX_HUBS * (8 + XPL_INFO_SIZE) + 64];
+    // the LAN's probe first: its answers come while the server is asked
+    pthread_mutex_lock(&lan_mu);
+    lan_n = 0;
+    pthread_mutex_unlock(&lan_mu);
+    uint8_t probe[LAN_PROBE];
+    memset(probe, 0, sizeof probe);
+    lan_head(probe, "XPLQ");
+    uint64_t nonce = now_ms() * 0x9e3779b97f4a7c15ull;
+    memcpy(probe + 24, &nonce, 8);
+    xsock u = lan_search_open();
+    uint64_t until = now_ms() + LAN_WAIT_MS;
+    if (u != XBAD) lan_probe(u, probe);
+    int k = 0;
+    bool server_ok = false;
+    if (!g_server[0]) {
+        g_srv_err = 0;  // (no hub server: the local network only)
+    } else {
+        xsock s = connect_server(2500);
+        if (s == XBAD) {
+            g_srv_err = -1;
+            XLOG("[xplay] can't reach the hub server %s\n", g_server);
+        } else {
+            uint8_t h[HDR], type = 0;
+            header(h);
+            set_timeout(s, 3000);
+            int n = frame_send(s, S_LIST, h, HDR, NULL, 0) ? frame_recv(s, &type, buf, sizeof buf) : -1;
+            xclose(s);
+            server_answer(n, type, buf, S_HUBS);
+            if (n < 4 || type != S_HUBS) {
+                XLOG("[xplay] the hub server gave no list (%d, type %u%s)\n", n, n >= 0 ? type : 0,
+                     g_srv_err == XPL_ERR_VERSION ? ": it doesn't take the crossplay link" : "");
+            } else {
+                server_ok = true;
+                uint32_t count;
+                memcpy(&count, buf, 4);
+                for (uint32_t i = 0; i < count && k < max && 4 + (i + 1) * (8 + XPL_INFO_SIZE) <= (uint32_t)n; i++) {
+                    const uint8_t *e = buf + 4 + i * (8 + XPL_INFO_SIZE);
+                    memcpy(&out[k].id, e, 8);
+                    if (xpl_listing_decode(e + 8, &out[k].l)) k++;
+                }
+            }
+        }
+    }
+    if (u != XBAD) {
+        k = lan_collect(u, probe, until, out, k, max);
+        xclose(u);
+    }
+    return k || server_ok || !g_server[0] ? k : -1;
 }
 
 // ---- the session
@@ -345,6 +517,10 @@ static XplPeer self;
 static XplListing listing;
 static xsock ctl = XBAD;        // (host) the hub's connection to the server; (player) the link
 static uint64_t join_hub;
+static int lan_port;            // (host) the LAN listener's TCP port, 0 none
+static uint64_t lan_id;         // (host) the hub's id in the LAN's answers
+static struct sockaddr_in join_addr;  // (player) a hub found on the LAN: the host's address
+static bool join_lan;
 static struct { int kind, station; } evq[EVQ];
 static int ev_r, ev_w;
 typedef struct { uint8_t from; uint16_t len; uint8_t data[XPL_MAX_DATA]; } Rx;
@@ -405,6 +581,8 @@ static void reset_locked(void) {
     }
     me = -1;
     role = 0;
+    lan_port = 0;  // (the LAN thread closes its sockets when it sees the generation change)
+    join_lan = false;
     gen++;
 }
 static void init_slots(void) {
@@ -518,10 +696,10 @@ static void *host_thread(void *arg) {
         return NULL;
     }
     if (s == XBAD) {
-        st = XPL_FAILED;
+        if (!lan_port) st = XPL_FAILED;  // (open on the LAN all the same)
         g_srv_err = -1;
         pthread_mutex_unlock(&mu);
-        XLOG("[xplay] can't reach the hub server %s to host\n", g_server);
+        XLOG("[xplay] can't reach the hub server %s to host%s\n", g_server, lan_port ? ": the hub is on the local network only" : "");
         return NULL;
     }
     header(req);
@@ -533,11 +711,13 @@ static void *host_thread(void *arg) {
     pthread_mutex_lock(&mu);
     server_answer(n, type, buf, S_HOSTED);
     if (n < 8 || type != S_HOSTED || g != gen) {
-        if (g == gen) st = XPL_FAILED;
+        bool lan = lan_port != 0;
+        if (g == gen && !lan) st = XPL_FAILED;
         pthread_mutex_unlock(&mu);
         xclose(s);
-        XLOG("[xplay] the hub server did not list the hub (%d%s)\n", n,
-             g_srv_err == XPL_ERR_VERSION ? ": it doesn't take the crossplay link" : "");
+        XLOG("[xplay] the hub server did not list the hub (%d%s)%s\n", n,
+             g_srv_err == XPL_ERR_VERSION ? ": it doesn't take the crossplay link" : "",
+             lan ? ": the hub is on the local network only" : "");
         return NULL;
     }
     uint64_t id;
@@ -598,38 +778,194 @@ static void *host_thread(void *arg) {
     return NULL;
 }
 
+// (host) The hub on the LAN: its players' TCP connections (each one a link, as a splice gives the host) and the
+// answers to the searches' probes, until the session ends (the generation changes)
+typedef struct { xsock t, u; uint32_t gen; } LanHost;
+static void *lan_thread(void *arg) {
+    LanHost h = *(LanHost *)arg;
+    free(arg);
+    static __thread uint8_t a[LAN_ANSWER + 16];
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        bool live = h.gen == gen;
+        pthread_mutex_unlock(&mu);
+        if (!live) break;
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(h.t, &rd);
+        if (h.u != XBAD) FD_SET(h.u, &rd);
+        struct timeval tv = {0, 500000};
+        int mx = (int)(h.u != XBAD && h.u > h.t ? h.u : h.t);
+        if (select(mx + 1, &rd, NULL, NULL, &tv) <= 0) continue;
+        if (FD_ISSET(h.t, &rd)) {
+            struct sockaddr_in from;
+            socklen_t fl = sizeof from;
+            xsock c = accept(h.t, (struct sockaddr *)&from, &fl);
+            if (c != XBAD) {
+                nonblocking(c, false);
+                int one = 1;
+                setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+                XLOG("[xplay] a player comes from the local network (%s)\n", inet_ntoa(from.sin_addr));
+                Attach *at = malloc(sizeof *at);
+                pthread_t th;
+                if (!at) {
+                    xclose(c);
+                } else {
+                    at->s = c, at->gen = h.gen;
+                    if (pthread_create(&th, NULL, guest_thread, at)) {
+                        xclose(c);
+                        free(at);
+                    } else {
+                        pthread_detach(th);
+                    }
+                }
+            }
+        }
+        if (h.u != XBAD && FD_ISSET(h.u, &rd)) {
+            struct sockaddr_in from;
+            socklen_t fl = sizeof from;
+            int n = recvfrom(h.u, (char *)a, sizeof a, 0, (struct sockaddr *)&from, &fl);
+            if (n != LAN_PROBE || !lan_head_ok(a, "XPLQ")) continue;
+            pthread_mutex_lock(&mu);
+            bool ok = h.gen == gen && lan_port;
+            uint16_t port = (uint16_t)lan_port, zero = 0;
+            listing.count = (uint8_t)count_locked();
+            lan_head(a, "XPLA");
+            memcpy(a + 24, &port, 2);
+            memcpy(a + 26, &zero, 2);
+            memcpy(a + 28, &lan_id, 8);
+            memset(a + 36, 0, 4);
+            xpl_listing_encode(&listing, a + 40);
+            pthread_mutex_unlock(&mu);
+            if (ok) sendto(h.u, (const char *)a, LAN_ANSWER, 0, (struct sockaddr *)&from, fl);
+        }
+    }
+    xclose(h.t);
+    if (h.u != XBAD) xclose(h.u);
+    return NULL;
+}
+// (host) The LAN's listener (the first free TCP port of LAN_TCP..+7) and the probes' socket (LAN_UDP, shared by the
+// hosts of one machine); the thread that serves them. False: no TCP port (no LAN hub); a probes' socket that can't be
+// had only means no search finds it (logged). (mu held)
+static bool lan_open_locked(void) {
+    net_init();
+    xsock t = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (t == XBAD) return false;
+    struct sockaddr_in me;
+    memset(&me, 0, sizeof me);
+    me.sin_family = AF_INET;
+    int port = 0;
+    for (int p = LAN_TCP; p < LAN_TCP + 8 && !port; p++) {
+        me.sin_port = htons((uint16_t)p);
+        if (!bind(t, (struct sockaddr *)&me, sizeof me) && !listen(t, 8)) port = p;
+    }
+    if (!port) {
+        xclose(t);
+        XLOG("[xplay] no TCP port of %d-%d free for a hub on the local network\n", LAN_TCP, LAN_TCP + 7);
+        return false;
+    }
+    xsock u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (u != XBAD) {
+        int one = 1;
+        setsockopt(u, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
+#ifdef SO_REUSEPORT
+        setsockopt(u, SOL_SOCKET, SO_REUSEPORT, (const char *)&one, sizeof one);
+#endif
+        setsockopt(u, SOL_SOCKET, SO_BROADCAST, (const char *)&one, sizeof one);
+        me.sin_port = htons(LAN_UDP);
+        if (bind(u, (struct sockaddr *)&me, sizeof me)) {
+            xclose(u);
+            u = XBAD;
+            XLOG("[xplay] UDP port %d is taken: searches on the local network won't find this hub\n", LAN_UDP);
+        }
+    }
+    LanHost *h = malloc(sizeof *h);
+    pthread_t th;
+    if (!h) {
+        xclose(t);
+        if (u != XBAD) xclose(u);
+        return false;
+    }
+    h->t = t, h->u = u, h->gen = gen;
+    if (pthread_create(&th, NULL, lan_thread, h)) {
+        xclose(t);
+        if (u != XBAD) xclose(u);
+        free(h);
+        return false;
+    }
+    pthread_detach(th);
+    lan_port = port;
+    lan_id = (now_ms() * 0x9e3779b97f4a7c15ull ^ (uint64_t)(uintptr_t)h * 0xbf58476d1ce4e5b9ull ^ self.uid) | 1;
+    XLOG("[xplay] hub open on the local network: TCP port %d, searches on UDP %d\n", port, LAN_UDP);
+    return true;
+}
+static xsock connect_addr(const struct sockaddr_in *a, int timeout_ms) {
+    net_init();
+    xsock s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == XBAD) return XBAD;
+    nonblocking(s, true);
+    connect(s, (const struct sockaddr *)a, sizeof *a);
+    fd_set w;
+    FD_ZERO(&w);
+    FD_SET(s, &w);
+    struct timeval tv = {timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+    int err = 1;
+    socklen_t el = sizeof err;
+    if (select((int)s + 1, NULL, &w, NULL, &tv) <= 0 || getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&err, &el) || err) {
+        xclose(s);
+        return XBAD;
+    }
+    nonblocking(s, false);
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    return s;
+}
+
 static void *join_thread(void *arg) {
     uint32_t g = (uint32_t)(uintptr_t)arg;
     static __thread uint8_t buf[MAX_FRAME];
     uint8_t req[HDR + 8], type;
-    xsock s = connect_server(3000);
+    pthread_mutex_lock(&mu);
+    bool lan = join_lan;
+    struct sockaddr_in where = join_addr;
+    pthread_mutex_unlock(&mu);
+    xsock s = lan ? connect_addr(&where, 3000) : connect_server(3000);
     if (s == XBAD) {
         pthread_mutex_lock(&mu);
         if (g == gen) st = XPL_FAILED;
         pthread_mutex_unlock(&mu);
-        XLOG("[xplay] can't reach the hub server %s to join\n", g_server);
+        if (lan) XLOG("[xplay] can't reach the hub's host at %s:%u on the local network\n", inet_ntoa(where.sin_addr), ntohs(where.sin_port));
+        else XLOG("[xplay] can't reach the hub server %s to join\n", g_server);
         return NULL;
     }
-    header(req);
     pthread_mutex_lock(&mu);
-    memcpy(req + HDR, &join_hub, 8);
     XplPeer mine = self;
     pthread_mutex_unlock(&mu);
-    set_timeout(s, 12000);
-    type = 0;
-    int n = frame_send(s, S_JOIN, req, sizeof req, NULL, 0) ? frame_recv(s, &type, buf, MAX_FRAME) : -1;
-    server_answer(n, type, buf, S_SPLICED);
-    if (n < 12 || type != S_SPLICED) {
-        xclose(s);
+    int n;
+    if (!lan) {  // (through the server: the splice first; on the LAN the connection is the link at once)
+        header(req);
         pthread_mutex_lock(&mu);
-        if (g == gen) st = XPL_FAILED;
+        memcpy(req + HDR, &join_hub, 8);
         pthread_mutex_unlock(&mu);
-        XLOG("[xplay] joining through the hub server failed (%d, type %u)\n", n, n >= 0 ? type : 0);
-        return NULL;
+        set_timeout(s, 12000);
+        type = 0;
+        n = frame_send(s, S_JOIN, req, sizeof req, NULL, 0) ? frame_recv(s, &type, buf, MAX_FRAME) : -1;
+        server_answer(n, type, buf, S_SPLICED);
+        if (n < 12 || type != S_SPLICED) {
+            xclose(s);
+            pthread_mutex_lock(&mu);
+            if (g == gen) st = XPL_FAILED;
+            pthread_mutex_unlock(&mu);
+            XLOG("[xplay] joining through the hub server failed (%d, type %u)\n", n, n >= 0 ? type : 0);
+            return NULL;
+        }
+    } else {
+        set_timeout(s, 12000);
     }
     uint8_t hello[4 + PEER_REC];
     hello[0] = mine.game, hello[1] = LINK_VERSION, hello[2] = hello[3] = 0;
     put_peer(hello + 4, &mine);
+    type = 0;
     n = frame_send(s, L_HELLO, hello, sizeof hello, NULL, 0) ? frame_recv(s, &type, buf, MAX_FRAME) : -1;
     pthread_mutex_lock(&mu);
     if (g != gen || n < 2 || type != L_WELCOME) {
@@ -654,7 +990,8 @@ static void *join_thread(void *arg) {
     ctl = XBAD;
     st = XPL_UP;
     pthread_mutex_unlock(&mu);
-    XLOG("[xplay] joined hub %llx as station %d (%d in it)\n", (unsigned long long)join_hub, me, k);
+    XLOG("[xplay] joined hub %llx as station %d (%d in it)%s\n", (unsigned long long)join_hub, me, k,
+         lan ? ", on the local network" : "");
     set_timeout(s, 0);
     for (;;) {
         n = frame_recv(s, &type, buf, MAX_FRAME);
@@ -707,10 +1044,17 @@ bool xpl_host(const XplListing *l, const XplPeer *mine) {
     ev_r = ev_w = rx_r = rx_w = 0;
     push_event(XPL_EV_JOIN, 0);
     st = XPL_CONNECTING;
-    pthread_t th;
-    bool ok = !pthread_create(&th, NULL, host_thread, (void *)(uintptr_t)gen);
-    if (ok) pthread_detach(th);
-    else st = XPL_FAILED;
+    if (lan_open_locked()) st = XPL_UP;  // (the hub is up on the LAN at once; the server's listing follows)
+    bool ok = true;
+    if (g_server[0]) {
+        pthread_t th;
+        ok = !pthread_create(&th, NULL, host_thread, (void *)(uintptr_t)gen);
+        if (ok) pthread_detach(th);
+        else if (st != XPL_UP) st = XPL_FAILED;
+    } else if (st != XPL_UP) {
+        st = XPL_FAILED;
+        ok = false;
+    }
     pthread_mutex_unlock(&mu);
     return ok;
 }
@@ -720,6 +1064,10 @@ bool xpl_join(uint64_t hub, const XplPeer *mine) {
     reset_locked();
     self = *mine;
     join_hub = hub;
+    pthread_mutex_lock(&lan_mu);
+    for (int i = 0; i < lan_n; i++)
+        if (lan_found[i].id == hub) join_lan = true, join_addr = lan_found[i].a;  // (found on the LAN: straight to it)
+    pthread_mutex_unlock(&lan_mu);
     role = 2;
     ev_r = ev_w = rx_r = rx_w = 0;
     st = XPL_CONNECTING;

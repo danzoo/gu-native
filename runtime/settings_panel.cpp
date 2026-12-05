@@ -1851,15 +1851,15 @@ void play_with_mhxx_row(std::vector<Row> &r) {
                        "the players of the MHXX port (Monster Hunter XX 1.4, phones and PCs) and of this app who have it "
                        "on. Players who have it off don't see these hubs, and you don't see theirs. The matchmaking key "
                        "isn't used for them (MHXX has none). While it is on the game plays as the original: Sync small "
-                       "monsters, the monster HP settings and Village quests in the Hub are off. With the server Off it "
-                       "uses the default one. From the next start.",
+                       "monsters, the monster HP settings and Village quests in the Hub are off. On the same Wi-Fi the hubs "
+                       "also meet with no server; with the server Off, only there. From the next start.",
                        "Activado: las salas que creas y buscas van por el enlace de juego cruzado del servidor de salas de "
                        "abajo, con los jugadores del port de MHXX (Monster Hunter XX 1.4, teléfonos y PC) y de esta app "
                        "que lo tengan activado. Quienes lo tienen apagado no ven estas salas, ni tú las suyas. La clave de "
                        "emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el juego funciona como "
                        "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
-                       "de la Aldea en la sala quedan apagados. Con el servidor en Apagado usa el predeterminado. Desde el "
-                       "próximo inicio.");
+                       "de la Aldea en la sala quedan apagados. En la misma Wi-Fi las salas también se encuentran sin "
+                       "servidor; con el servidor en Apagado, solo ahí. Desde el próximo inicio.");
     if (xpia_server_refused())  // (the hub server answered that it doesn't take the crossplay link: runtime/net/xpia.c)
         note(r, "xplay.mhxx.refused",
              xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",

@@ -1,5 +1,7 @@
 // Crossplay link (the same file in the MHXX port, native/src/net/xplink.h): players of this port's MHGU and of the
-// MHXX port in one hub, through the hub server (server/, any instance) under its link protocol 0x3800.
+// MHXX port in one hub, through the hub server (server/, any instance) under its link protocol 0x3800, or straight on
+// the same local network with no server (the LAN direct mode, xplink.c: a host also listens on TCP 39520.. and answers
+// the searches' UDP broadcasts on 39519; a search lists the LAN's hubs with the server's and joins them directly).
 //
 // The two games' engines drive their P2P library through one engine object, a command queue (docs/research/
 // crossplay.md). Each port answers the few commands of a local hub itself (create, search, join, leave), the data
@@ -8,7 +10,7 @@
 // The server lists a hub as 0x480 bytes shaped like a NetworkInfo (its five checks); the listing below carries what a
 // game's Join Hub list shows (the hub's own data block, the same in both games) and the host's names.
 //
-// After a splice, both ends speak link frames: u32 size (of what follows), u8 type, payload (little endian):
+// After a splice (or a LAN connection), both ends speak link frames: u32 size (of what follows), u8 type, payload (little endian):
 //   HELLO   (player -> host)  u8 game, u8 version, u16 0, peer record without the station
 //   WELCOME (host -> player)  u8 your station, u8 count, count x peer record (everyone, the player too)
 //   JOIN    (host -> players) peer record: a player joined
@@ -53,12 +55,12 @@ typedef struct {
 } XplListing;
 
 typedef struct {
-    uint64_t id;  // the server's
+    uint64_t id;  // the server's, or the host's own for a hub found on the local network
     XplListing l;
 } XplHub;
 
-// Settings: the server ("host" or "host:port", default port 39510) and the matchmaking key ("" none). Logging:
-// a printf-like function of the port's.
+// Settings: the server ("host" or "host:port", default port 39510; "" or "off": none, the local network only; NULL: as
+// it was) and the matchmaking key ("" none). Logging: a printf-like function of the port's.
 void xpl_config(const char *server, const char *key, void (*log)(const char *fmt, ...));
 const char *xpl_server(void);
 
@@ -70,7 +72,7 @@ bool xpl_listing_decode(const uint8_t info[XPL_INFO_SIZE], XplListing *l);
 // MHXX, and what follows it 8 bytes earlier in MHXX).
 void xpl_app_convert(int from_game, int to_game, const uint8_t src[0x104], uint8_t dst[0x104]);
 
-int xpl_list(XplHub *out, int max);  // blocking (up to ~3 s): the hubs listed, or -1 (no server)
+int xpl_list(XplHub *out, int max);  // blocking (up to ~3 s): the server's hubs and the LAN's, or -1 (neither answered)
 
 bool xpl_host(const XplListing *l, const XplPeer *me);  // starts hosting (async); xpl_state says how it goes
 bool xpl_join(uint64_t hub, const XplPeer *me);         // starts joining (async)
