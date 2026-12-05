@@ -355,6 +355,10 @@ static void psend(Cpu *c) {
     uint32_t res = c->r[1], buf = c->r[2], len = c->r[3];
     int to = (int)(LD32(c->r[13]) & 0xff);
     bool ok = xpl_send(to, G2H(buf), len);
+    if (!ok) {  // (research: what the link did not take, by destination)
+        static int said;
+        if (said++ < 60) LOG("[xplay] a send to station 0x%x (%u bytes) not taken\n", to, len);
+    }
     if (res) ST32(res, ok ? 0 : RES_FAIL);
 }
 
