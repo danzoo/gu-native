@@ -431,7 +431,14 @@ static int lan_collect(xsock u, const uint8_t *probe, uint64_t until, XplHub *ou
             if (out[i].l.uid == l.uid) at = i;  // (the same host: on the server too, or a second answer)
         pthread_mutex_lock(&lan_mu);
         bool known = false;
-        for (int i = 0; i < lan_n; i++) known |= lan_found[i].id == id;
+        for (int i = 0; i < lan_n; i++)
+            if (lan_found[i].id == id) {
+                known = true;  // (one host answers each probe it got: a network's address over this machine's loopback)
+                if ((ntohl(lan_found[i].a.sin_addr.s_addr) >> 24) == 127 && (ntohl(from.sin_addr.s_addr) >> 24) != 127) {
+                    lan_found[i].a = from;
+                    lan_found[i].a.sin_port = htons(port);
+                }
+            }
         if (!known && lan_n < XPL_MAX_HUBS) {
             lan_found[lan_n].id = id;
             lan_found[lan_n].a = from;
