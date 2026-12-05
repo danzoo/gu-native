@@ -667,6 +667,14 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "Crossplay = Off\n"
     "\n"
+    "; Play with MHXX players (with Crossplay = Off): On makes the hubs you create and search crossplay hubs on the hub\n"
+    "; server above (no Key: MHXX has none), with the players of the MHXX port (Monster Hunter XX 1.4, phones and PCs)\n"
+    "; and of this app who have it on. Players who have it Off don't see these hubs, and you don't see theirs. While it is\n"
+    "; on the game plays as the original: no small monster sync, monster HP settings or Village quests in the Hub. With\n"
+    "; Server = Off it uses the default server. From the next start.\n"
+    "; Default: Off\n"
+    "PlayWithMHXX = Off\n"
+    "\n"
     "; The room (Crossplay = Rooms): host or host:port (default port 24872), its password if it has one, and your\n"
     "; nickname in it (4 to 20 letters, digits, spaces, '.', '_', '-'; empty: Hunter-<4 digits>)\n"
     "Room =\n"
@@ -1154,6 +1162,7 @@ const ConfigSetting g_settings[] = {
     // crossplay with emulators (runtime/net/net.h: XPLAY_*, xroom.c, ryuldn.c)
     {"Multiplayer", "Crossplay", SET_CHOICE, F(crossplay), 0, 0, 0,
      "Off|no|false|0,Rooms|yuzu|eden|citron|sudachi|suyu|1,Ryujinx|ryubing|ldn|2", NULL, false, ERR_XPLAY},
+    ON_OFF("Multiplayer", "PlayWithMHXX", play_with_mhxx, true),  // (crossplay with MHXX: runtime/net/xpia.c, at the start)
     {"Multiplayer", "Room", SET_TEXT, F(xroom), sizeof g_config.xroom, 0, 0, NULL, NULL, false, ERR_XPLAY},
     {"Multiplayer", "RoomPassword", SET_TEXT, F(xroom_password), sizeof g_config.xroom_password, 0, 0, NULL, NULL, false,
      ERR_XPLAY},

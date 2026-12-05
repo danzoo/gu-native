@@ -220,7 +220,8 @@ int ldn_crossplay(void) {
     const XBackend *b = X_be ? X_be : xplay_backend();
     return b == &g_xroom ? XPLAY_ROOMS : b == &g_ryuldn ? XPLAY_RYUJINX : XPLAY_OFF;
 }
-bool ldn_crossplay_vanilla(void) { return ldn_crossplay() != XPLAY_OFF; }
+// (1.0.3: and with the MHXX port's players, xpia.c: their game has none of the port's additions either)
+bool ldn_crossplay_vanilla(void) { return ldn_crossplay() != XPLAY_OFF || xpia_on(); }
 
 // Scan results: where each found network's host is (hub: on the hub server at addr, 0: the host's own address).
 #define MAX_FOUND 32

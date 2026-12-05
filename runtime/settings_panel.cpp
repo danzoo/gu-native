@@ -966,6 +966,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(face_buttons);
     SAME(ldn_port);
     SAME(sync_small_monsters);
+    SAME(play_with_mhxx);  // (1.0.3: Multiplayer, Play with MHXX players)
     SAME(bonus_content);
     SAME(flex_cancel);  // (Gameplay > Comforts)
     SAME(sharpen_cancel);
@@ -1833,6 +1834,34 @@ void reset_crossplay() {  // (Play online with: its own entry, on Multiplayer)
 }
 MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay, []() { return s.draft.crossplay != 0; });
 MENU_ENTRY("multiplayer", 3, crossplay_choice_row, []() { s.draft.crossplay = config_defaults().crossplay; });
+// (1.0.3) Play with MHXX players: with Play online with on this app's hubs, the hubs are crossplay hubs with the MHXX
+// port's players (runtime/net/xpia.c, the hub server's link 0x3800); the port's additions their game lacks go off
+bool mhxx_on() { return s.draft.play_with_mhxx && s.draft.crossplay == XPLAY_OFF; }
+void mhxx_off_note(std::vector<Row> &r) {
+    if (mhxx_on())
+        note(r, "xplay.mhxx.off", xl("Off while Play with MHXX players is on (Multiplayer).",
+                                     "Apagado mientras Jugar con jugadores de MHXX está activado (Multijugador)."));
+}
+void play_with_mhxx_row(std::vector<Row> &r) {
+    Config &c = s.draft;
+    if (c.crossplay != XPLAY_OFF) return;  // (emulators' rooms or Ryujinx: not this app's hubs)
+    add_bool(r, "xplay.mhxx", "Play with MHXX players", &c.play_with_mhxx, ini("PlayWithMHXX"));
+    r.back().title = xl("Play with MHXX players", "Jugar con jugadores de MHXX");
+    r.back().help = xl("On: the hubs you create and search go through the crossplay link of the hub server below, with "
+                       "the players of the MHXX port (Monster Hunter XX 1.4, phones and PCs) and of this app who have it "
+                       "on. Players who have it off don't see these hubs, and you don't see theirs. The matchmaking key "
+                       "isn't used for them (MHXX has none). While it is on the game plays as the original: Sync small "
+                       "monsters, the monster HP settings and Village quests in the Hub are off. With the server Off it "
+                       "uses the default one. From the next start.",
+                       "Activado: las salas que creas y buscas van por el enlace de juego cruzado del servidor de salas de "
+                       "abajo, con los jugadores del port de MHXX (Monster Hunter XX 1.4, teléfonos y PC) y de esta app "
+                       "que lo tengan activado. Quienes lo tienen apagado no ven estas salas, ni tú las suyas. La clave de "
+                       "emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el juego funciona como "
+                       "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
+                       "de la Aldea en la sala quedan apagados. Con el servidor en Apagado usa el predeterminado. Desde el "
+                       "próximo inicio.");
+}
+MENU_ENTRY("multiplayer", 4, play_with_mhxx_row, []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
 // The hub server and key being edited: checked as the page shows them (once the notice about playing online was
 // closed: settings_panel_online_ok) and on request (runtime/net/ldn.c); the value: the server's last known state, from
 // the check or from the game's own searches and hubs
@@ -3909,10 +3938,14 @@ MENU_ENTRY("gameplay", 40, rows_gameplay_40, reset_gameplay_40);
 // Gameplay > Monster health
 void rows_gameplay_health_10(std::vector<Row> &r) {
     Config &c = s.draft;
-    for (int i = 0; i < 4; i++)
+    mhxx_off_note(r);
+    for (int i = 0; i < 4; i++) {
         number(r, "hp." + std::to_string(i), std::to_string(i + 1) + " " + tr(i == 0 ? "Hunter" : "Hunters"), &c.hp.scale[i],
                lo("1Player"), hi("1Player"), .05f, ini("1Player"));
+        r.back().enabled = !mhxx_on();
+    }
     number(r, "hp.village", tr("Village quests in Hub"), &c.hp.village, lo("HubHP"), hi("HubHP"), .05f, ini("HubHP"));
+    r.back().enabled = !mhxx_on();
 #ifndef __ANDROID__  // (a phone: not worth a row)
     const char *per_quest =
         tr("HP multipliers for single quests, by their quest ID: in those quests they are used instead of the ones above.");
@@ -4013,8 +4046,11 @@ void reset_multiplayer_lan_10() {
 }
 MENU_ENTRY("multiplayer/lan", 10, rows_multiplayer_lan_10, reset_multiplayer_lan_10);
 void rows_multiplayer_hub_10(std::vector<Row> &r) {
+    mhxx_off_note(r);
     add_bool(r, "sync", "Sync small monsters", &s.draft.sync_small_monsters, ini("SyncSmallMonsters"));
+    r.back().enabled = !mhxx_on();
     add_bool(r, "village", "Village quests in Hub", &s.draft.village_in_hub, ini("VillageQuestsInHub"));
+    r.back().enabled = !mhxx_on();
 }
 void reset_multiplayer_hub_10() {
     Config f = config_defaults();
