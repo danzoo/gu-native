@@ -62,6 +62,7 @@ void xtrace_init(void);
 // xpia.c (crossplay, MHGU_XPLAY=1): local hubs through the hub server's crossplay link (xplink.c)
 void xpia_init(void);
 bool xpia_on(void);
+bool xpia_server_refused(void);  // (1.0.3) the hub server answered that it doesn't take the crossplay link
 
 // vsock.c
 void vsock_deliver(const VPacket *p, const void *data, uint32_t len);  // from the network to the local sockets

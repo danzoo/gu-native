@@ -222,6 +222,24 @@ static bool online_ok(int wait_ms) {
     return false;
 }
 
+// (1.0.3) A hub server that answers but doesn't take the crossplay link (its ERROR "version": an older server that
+// only lists MHGU's own hubs) is told apart from one that doesn't answer: a notice says so, and the menu's row too
+static volatile bool refused;
+bool xpia_server_refused(void) { return refused; }
+static void server_refusal(void) {
+    bool now = xpl_server_error() == XPL_ERR_VERSION;
+    if (now && !refused) {
+        bool es = config_language() == 1;
+        overlay_notice(es ? "Jugar con jugadores de MHXX" : "Play with MHXX players",
+                       es ? "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige "
+                            "otro servidor en Servidor de salas."
+                          : "This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server "
+                            "in Hub server.");
+        xlog("[xplay] the hub server %s doesn't take the crossplay link (it answered: another version)\n", xpl_server());
+    }
+    if (xpl_server_error() >= 0) refused = now;  // (no answer: as it was)
+}
+
 // ---- the executors
 static void exe_host(Cpu *c) {
     uint32_t w = c->r[0];
@@ -256,6 +274,7 @@ static void exe_host(Cpu *c) {
     pending = 0;
     if (s != XPL_UP) {
         sess = 0;
+        server_refusal();
         xpl_leave();
         xlog("[xplay] the hub could not be created\n");
         finish(c, w, RES_FAIL);
@@ -274,6 +293,7 @@ static void exe_search(Cpu *c) {
     static XplHub hubs[XPL_MAX_HUBS];
     live_server();
     int n = online_ok(60000) ? xpl_list(hubs, XPL_MAX_HUBS) : 0;
+    server_refusal();
     if (n < 0) n = 0;
     uint32_t max = LD32(w + 0x21cecu);  // (the search's maximum, req26's r1)
     if (max && (uint32_t)n > max) n = (int)max;

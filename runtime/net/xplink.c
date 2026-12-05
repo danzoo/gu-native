@@ -44,6 +44,15 @@ static void (*g_log)(const char *fmt, ...);
 #define XLOG(...) do { if (g_log) g_log(__VA_ARGS__); } while (0)
 static char g_server[128] = "127.0.0.1";
 static uint8_t g_room[16];
+// The hub server's last answer to a list, a hub or a join: 0 it answered, XPL_ERR_* (its ERROR frame's code: VERSION,
+// a server that doesn't take the crossplay link), or -1 no answer (not reached, closed, timed out)
+static volatile int g_srv_err;
+static void server_answer(int n, uint8_t type, const uint8_t *buf, uint8_t want) {
+    if (n >= 0 && type == want) g_srv_err = 0;
+    else if (n >= 4 && type == S_ERROR) memcpy((void *)&g_srv_err, buf, 4);
+    else g_srv_err = -1;
+}
+int xpl_server_error(void) { return g_srv_err; }
 
 // ---- small SHA-256 (the matchmaking key's hash)
 typedef struct { uint32_t h[8]; uint8_t b[64]; uint64_t n; } Sha;
@@ -293,16 +302,19 @@ int xpl_list(XplHub *out, int max) {
     static uint8_t buf[4 + XPL_MAX_HUBS * (8 + XPL_INFO_SIZE) + 64];
     xsock s = connect_server(2500);
     if (s == XBAD) {
+        g_srv_err = -1;
         XLOG("[xplay] can't reach the hub server %s\n", g_server);
         return -1;
     }
-    uint8_t h[HDR], type;
+    uint8_t h[HDR], type = 0;
     header(h);
     set_timeout(s, 3000);
     int n = frame_send(s, S_LIST, h, HDR, NULL, 0) ? frame_recv(s, &type, buf, sizeof buf) : -1;
     xclose(s);
+    server_answer(n, type, buf, S_HUBS);
     if (n < 4 || type != S_HUBS) {
-        XLOG("[xplay] the hub server gave no list (%d, type %u)\n", n, n >= 0 ? type : 0);
+        XLOG("[xplay] the hub server gave no list (%d, type %u%s)\n", n, n >= 0 ? type : 0,
+             g_srv_err == XPL_ERR_VERSION ? ": it doesn't take the crossplay link" : "");
         return -1;
     }
     uint32_t count;
@@ -507,6 +519,7 @@ static void *host_thread(void *arg) {
     }
     if (s == XBAD) {
         st = XPL_FAILED;
+        g_srv_err = -1;
         pthread_mutex_unlock(&mu);
         XLOG("[xplay] can't reach the hub server %s to host\n", g_server);
         return NULL;
@@ -515,13 +528,16 @@ static void *host_thread(void *arg) {
     xpl_listing_encode(&listing, req + HDR);
     pthread_mutex_unlock(&mu);
     set_timeout(s, 5000);
+    type = 0;
     int n = frame_send(s, S_HOST, req, sizeof req, NULL, 0) ? frame_recv(s, &type, buf, MAX_FRAME) : -1;
     pthread_mutex_lock(&mu);
+    server_answer(n, type, buf, S_HOSTED);
     if (n < 8 || type != S_HOSTED || g != gen) {
         if (g == gen) st = XPL_FAILED;
         pthread_mutex_unlock(&mu);
         xclose(s);
-        XLOG("[xplay] the hub server did not list the hub (%d)\n", n);
+        XLOG("[xplay] the hub server did not list the hub (%d%s)\n", n,
+             g_srv_err == XPL_ERR_VERSION ? ": it doesn't take the crossplay link" : "");
         return NULL;
     }
     uint64_t id;
@@ -600,7 +616,9 @@ static void *join_thread(void *arg) {
     XplPeer mine = self;
     pthread_mutex_unlock(&mu);
     set_timeout(s, 12000);
+    type = 0;
     int n = frame_send(s, S_JOIN, req, sizeof req, NULL, 0) ? frame_recv(s, &type, buf, MAX_FRAME) : -1;
+    server_answer(n, type, buf, S_SPLICED);
     if (n < 12 || type != S_SPLICED) {
         xclose(s);
         pthread_mutex_lock(&mu);

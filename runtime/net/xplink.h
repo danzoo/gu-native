@@ -78,6 +78,9 @@ void xpl_update(const XplListing *l);                    // (host) the hub's dat
 void xpl_leave(void);                                     // ends hosting / leaves (BYE), at once
 
 int xpl_state(void);
+// The hub server's last answer to a list, a hub or a join: 0 it answered, XPL_ERR_* its refusal, -1 no answer
+enum { XPL_ERR_NOT_FOUND = 1, XPL_ERR_NO_ANSWER, XPL_ERR_BUSY, XPL_ERR_VERSION };  // (XPL_ERR_VERSION: it doesn't take 0x3800)
+int xpl_server_error(void);
 int xpl_station(void);                       // mine, -1 none
 int xpl_peers(XplPeer *out, int max);        // everyone in the hub (me too)
 bool xpl_peer(int station, XplPeer *out);

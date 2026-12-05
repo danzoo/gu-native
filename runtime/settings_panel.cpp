@@ -1860,6 +1860,11 @@ void play_with_mhxx_row(std::vector<Row> &r) {
                        "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
                        "de la Aldea en la sala quedan apagados. Con el servidor en Apagado usa el predeterminado. Desde el "
                        "próximo inicio.");
+    if (xpia_server_refused())  // (the hub server answered that it doesn't take the crossplay link: runtime/net/xpia.c)
+        note(r, "xplay.mhxx.refused",
+             xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",
+                "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige otro "
+                "servidor en Servidor de salas."));
 }
 MENU_ENTRY("multiplayer", 4, play_with_mhxx_row, []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
 // The hub server and key being edited: checked as the page shows them (once the notice about playing online was
