@@ -322,6 +322,11 @@ static struct { uint64_t id; struct sockaddr_in a; } lan_found[XPL_MAX_HUBS];  /
 static int lan_n;
 static pthread_mutex_t lan_mu = PTHREAD_MUTEX_INITIALIZER;
 static volatile int lan_searching;  // (searches running now: xpl_lan_wanted)
+// (tests) XPL_LAN=0: no LAN hub and no LAN search, the hub server's path alone on one machine
+static bool lan_off(void) {
+    const char *e = getenv("XPL_LAN");
+    return e && *e == '0';
+}
 
 static void lan_head(uint8_t *p, const char *magic) {
     uint16_t v = LAN_VERSION, lp = XPL_LINK_PROTO;
@@ -468,7 +473,7 @@ int xpl_list(XplHub *out, int max) {
     uint64_t nonce = now_ms() * 0x9e3779b97f4a7c15ull;
     memcpy(probe + 24, &nonce, 8);
     lan_searching++;
-    xsock u = lan_search_open();
+    xsock u = lan_off() ? XBAD : lan_search_open();
     uint64_t until = now_ms() + LAN_WAIT_MS;
     if (u != XBAD) lan_probe(u, probe);
     int k = 0;
@@ -1054,7 +1059,7 @@ bool xpl_host(const XplListing *l, const XplPeer *mine) {
     ev_r = ev_w = rx_r = rx_w = 0;
     push_event(XPL_EV_JOIN, 0);
     st = XPL_CONNECTING;
-    if (lan_open_locked()) st = XPL_UP;  // (the hub is up on the LAN at once; the server's listing follows)
+    if (!lan_off() && lan_open_locked()) st = XPL_UP;  // (the hub is up on the LAN at once; the server's listing follows)
     bool ok = true;
     if (g_server[0]) {
         pthread_t th;
