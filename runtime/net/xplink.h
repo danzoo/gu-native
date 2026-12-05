@@ -20,10 +20,12 @@
 //                             is not for it
 //   BYE     (both ways)       leaving
 //   FULL    (host -> player)  no place
-//   PING    (both ways)       nothing: sent after 5 s without another frame; a link quiet for 20 s is gone (a phone
+//   PING    (both ways)       nothing: sent after 5 s without another frame; a link quiet for 60 s is gone (a phone
 //                             whose Wi-Fi or battery went sends no FIN), and so is one that can't take a frame for 8 s
-// The stations and the senders a player gets are checked against the hub's tables; a host takes at most 4 connections
-// without HELLO and 12 links in all, and on the LAN only from local networks' addresses.
+//                             (the game's own data: 0.9 s; a relayed batch or a PING with no room is dropped)
+// WELCOME is the first frame a player gets (it passes over anything before it). The stations and the senders a player
+// gets are checked against the hub's tables; a host takes at most 4 connections without HELLO from the LAN (2 from one
+// address) and 4 through the server, 12 links in all, and on the LAN only from local networks' addresses.
 // A peer record: u8 station, u8 game, u16 0, u64 user id, char name[64], char nick[64] (UTF-8, zero padded).
 // The host is station 0, the players 1.. in the order they come (the lowest free one).
 #pragma once

@@ -227,17 +227,29 @@ static void online_or_lan(void) {
 
 // (1.0.3) A hub server that answers but doesn't take the crossplay link (its ERROR "version": an older server that
 // only lists MHGU's own hubs) is told apart from one that doesn't answer: a notice says so, and the menu's row too
-static volatile bool refused;
+// (only of the default community server is it known that it lists MHGU's hubs alone; of another one, what it answered)
+static volatile bool refused, refused_default;
 bool xpia_server_refused(void) { return refused; }
+bool xpia_server_refused_default(void) { return refused_default; }
+static bool default_server(void) {
+    const char *s = xpl_server();
+    size_t n = strlen(LDN_DEFAULT_SERVER);
+    return !strncmp(s, LDN_DEFAULT_SERVER, n) && (!s[n] || s[n] == ':');
+}
 static void server_refusal(void) {
     bool now = xpl_server_error() == XPL_ERR_VERSION;
     if (now && !refused) {
-        bool es = config_language() == 1;
+        bool es = config_language() == 1, def = default_server();
+        refused_default = def;
         overlay_notice(es ? "Jugar con jugadores de MHXX" : "Play with MHXX players",
-                       es ? "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige "
-                            "otro servidor en Servidor de salas."
-                          : "This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server "
-                            "in Hub server.");
+                       def ? (es ? "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). "
+                                   "Elige otro servidor en Servidor de salas."
+                                 : "This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another "
+                                   "server in Hub server.")
+                           : (es ? "Este servidor de salas no aloja salas de juego cruzado (respondió: otra versión). Elige "
+                                   "otro servidor en Servidor de salas."
+                                 : "This hub server doesn't host crossplay hubs (it answered: another version). Choose another "
+                                   "server in Hub server."));
         xlog("[xplay] the hub server %s doesn't take the crossplay link (it answered: another version)\n", xpl_server());
     }
     if (xpl_server_error() >= 0) refused = now;  // (no answer: as it was)
@@ -470,6 +482,7 @@ static bool xx_in_hub(void) {
         if (ps[i].game == XPL_GAME_XX) return true;
     return false;
 }
+bool xpia_mhxx_in_hub(void) { return on && sess == 2 && xx_in_hub(); }
 static void chat_write(Cpu *c) {
     uint32_t m = c->r[0];
     if (sess == 2 && m && xx_in_hub()) {

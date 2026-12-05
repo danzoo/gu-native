@@ -1862,9 +1862,13 @@ void play_with_mhxx_row(std::vector<Row> &r) {
                        "servidor; con el servidor en Ninguno, solo ahí. Desde el próximo inicio.");
     if (xpia_server_refused())  // (the hub server answered that it doesn't take the crossplay link: runtime/net/xpia.c)
         note(r, "xplay.mhxx.refused",
-             xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",
-                "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige otro "
-                "servidor en Servidor de salas."));
+             xpia_server_refused_default()
+                 ? xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",
+                      "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige otro "
+                      "servidor en Servidor de salas.")
+                 : xl("This hub server doesn't host crossplay hubs (it answered: another version). Choose another server in Hub server.",
+                      "Este servidor de salas no aloja salas de juego cruzado (respondió: otra versión). Elige otro servidor "
+                      "en Servidor de salas."));
 }
 MENU_ENTRY("multiplayer", 4, play_with_mhxx_row, []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
 // The hub server and key being edited: checked as the page shows them (once the notice about playing online was

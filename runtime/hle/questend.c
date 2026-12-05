@@ -202,10 +202,14 @@ static void end_update(Cpu *c) {
             E.told = asked;
         } else if (!of && E.told != -2 && (ldn_net_up() || xpia_on()) && ldn_crossplay_vanilla()) {  // (emulators in the quest)
             bool es = config_language() == 1;
-            if (xpia_on())  // (1.0.3: the MHXX port's players, Play with MHXX players)
+            if (xpia_mhxx_in_hub())  // (1.0.3: the MHXX port's players, Play with MHXX players)
                 overlay_notice(es ? "Terminar la espera" : "End the wait",
                                es ? "Con jugadores de MHXX en la misión, la espera termina como en el juego."
                                   : "With MHXX players in the quest, the wait ends as the game ends it.");
+            else if (xpia_on())  // (a crossplay hub of MHGU's players alone)
+                overlay_notice(es ? "Terminar la espera" : "End the wait",
+                               es ? "En una sala de juego cruzado, la espera termina como en el juego."
+                                  : "In a crossplay hub, the wait ends as the game ends it.");
             else
                 overlay_notice(es ? "Terminar la espera" : "End the wait",
                                es ? "Con jugadores de emuladores en la misión, la espera termina como en el juego."

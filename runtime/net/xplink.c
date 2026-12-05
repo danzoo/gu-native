@@ -52,18 +52,20 @@ enum { L_HELLO = 1, L_WELCOME, L_JOIN, L_LEAVE, L_DATA, L_BYE, L_FULL, L_PING };
 #define EVQ 64
 #define LINK_VERSION 2
 // A link's life: each end sends something (a PING when it has nothing else) at least every LINK_PING_MS, and a link
-// that brings nothing for LINK_DEAD_MS is gone (a phone whose Wi-Fi or battery went, with no FIN); a frame that can't be
-// sent in SEND_TIMEOUT_MS ends the link too. A connection says HELLO within HELLO_MS.
+// that brings nothing for LINK_DEAD_MS is gone (a phone whose Wi-Fi or battery went, with no FIN; a minute, as the hub
+// server allows, so a phone Android holds a while in the background stays); a frame that can't be sent in
+// SEND_TIMEOUT_MS ends the link too. A connection says HELLO within HELLO_MS.
 #define LINK_PING_MS 5000
-#define LINK_DEAD_MS 20000
+#define LINK_DEAD_MS 60000
 #define SEND_TIMEOUT_MS 8000
 #define HELLO_MS 8000
 // The game's own sends (xpl_send, on its thread): a link whose buffer stays full for GAME_SEND_WAIT_MS (the other end
 // stopped reading) ends then, so the game isn't held for SEND_TIMEOUT_MS
-#define GAME_SEND_WAIT_MS 1000
-// (host) Links being set up (no HELLO yet) and links in all, at most: a connection beyond them is closed at once, with
-// no thread
+#define GAME_SEND_WAIT_MS 900
+// (host) Links being set up (no HELLO yet), from the LAN and through the server each, from one LAN address, and links
+// in all, at most: a connection beyond them is closed at once, with no thread
 #define MAX_PENDING 4
+#define PENDING_PER_IP 2
 #define MAX_LINKS (XPL_MAX_PEERS + 4)
 
 static void (*g_log)(const char *fmt, ...);
@@ -197,8 +199,12 @@ static int wait_io(xsock s, int ms, bool write) {
     fd_set f;
     FD_ZERO(&f);
     FD_SET(s, &f);
+    fd_set e;  // (a connect refused shows here, not as writable: a dead LAN host fails at once)
+    FD_ZERO(&e);
+    FD_SET(s, &e);
     struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
-    return select(0, write ? NULL : &f, write ? &f : NULL, NULL, &tv);
+    int k = select(0, write ? NULL : &f, write ? &f : NULL, write ? &e : NULL, &tv);
+    return k > 0 && write && FD_ISSET(s, &e) && !FD_ISSET(s, &f) ? -1 : k;
 #else
     struct pollfd p = {s, write ? POLLOUT : POLLIN, 0};
     return poll(&p, 1, ms);
@@ -304,11 +310,13 @@ static void header(uint8_t *h) {
     memcpy(h + 6, &lp, 2);
     memcpy(h + 8, g_room, 16);
 }
-// An address of a local network (10/8, 172.16/12, 192.168/16, the link's 169.254/16) or this machine (127/8): the LAN
-// direct mode only answers and takes those (a PC with a public address, hosting, isn't open to the internet)
+// An address of a local network (10/8, 172.16/12, 192.168/16, the link's 169.254/16, the shared 100.64/10 some
+// networks hand out) or this machine (127/8): the LAN direct mode only answers and takes those (a PC with a public
+// address, hosting, isn't open to the internet)
 static bool private_addr(const struct sockaddr_in *a) {
     uint32_t ip = ntohl(a->sin_addr.s_addr);
-    return (ip >> 24) == 10 || (ip >> 24) == 127 || (ip >> 20) == 0xac1 || (ip >> 16) == 0xc0a8 || (ip >> 16) == 0xa9fe;
+    return (ip >> 24) == 10 || (ip >> 24) == 127 || (ip >> 20) == 0xac1 || (ip >> 16) == 0xc0a8 || (ip >> 16) == 0xa9fe ||
+           (ip >> 22) == 0x191;
 }
 
 void xpl_config(const char *server, const char *key, void (*log)(const char *fmt, ...)) {
@@ -387,8 +395,8 @@ void xpl_app_convert(int from, int to, const uint8_t *src, uint8_t *dst) {
 // server's (one hub found both ways: the LAN's, direct, when the matchmaking key proves it; else the server's); a join
 // of a hub found on the LAN connects to the address its answer came from (the server's way if that fails and the server
 // listed it too), and both ends speak the link frames above as after a splice. Only the probe's link protocol and
-// matchmaking key are answered, from local networks' addresses only, at most LAN_ANSWERS a second, with the probe's own
-// nonce: the port's other games, older versions and the port's own LAN search use other ports and magic, so they never
+// matchmaking key are answered, from local networks' addresses only, at most LAN_ANSWERS_IP a second to one address
+// and LAN_ANSWERS to all, with the probe's own nonce: the port's other games, older versions and the port's own LAN search use other ports and magic, so they never
 // see these packets. The probe is padded so an answer is never much bigger than what asked for it.
 //   probe  (UDP)  "XPLQ", u16 LAN_VERSION, u16 link protocol, room[16], u64 nonce, zeros to LAN_PROBE
 //   answer (UDP)  "XPLA", u16 LAN_VERSION, u16 link protocol, room[16], u16 TCP port, u16 0, u64 hub id, u64 the
@@ -399,7 +407,8 @@ void xpl_app_convert(int from, int to, const uint8_t *src, uint8_t *dst) {
 #define LAN_PROBE 256
 #define LAN_ANSWER (48 + XPL_INFO_SIZE)
 #define LAN_WAIT_MS 900
-#define LAN_ANSWERS 16
+#define LAN_ANSWERS 32
+#define LAN_ANSWERS_IP 4
 static struct { uint64_t id, srv_id; struct sockaddr_in a; } lan_found[XPL_MAX_HUBS];  // (the last search's LAN hubs;
 static int lan_n;                                                                     // srv_id: the server's id of it)
 static pthread_mutex_t lan_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -506,7 +515,13 @@ static int lan_collect(xsock u, const uint8_t *probe, uint64_t nonce, uint64_t t
         struct sockaddr_in from;
         socklen_t fl = sizeof from;
         int n = recvfrom(u, (char *)a, sizeof a, 0, (struct sockaddr *)&from, &fl);
-        if (n != LAN_ANSWER || !lan_head_ok(a, "XPLA") || !private_addr(&from)) continue;
+        if (n != LAN_ANSWER || !lan_head_ok(a, "XPLA")) continue;
+        if (!private_addr(&from)) {
+            static bool said;
+            if (!said) XLOG("[xplay] an answer from outside the local network (%s) passed over\n", inet_ntoa(from.sin_addr));
+            said = true;
+            continue;
+        }
         uint16_t port;
         uint64_t id, echo;
         memcpy(&port, a + 24, 2);
@@ -608,15 +623,18 @@ int xpl_list(XplHub *out, int max) {
 // ---- the session
 typedef struct {
     bool used;
+    bool joining;          // (host) taken by a player being welcomed: not the game's yet, nor the relays'
     XplPeer p;
-    xsock s;               // writes: (host) the link to this player; (player) the host's, at station 0. The thread that
-                           // reads a link owns its socket and closes it; closing a slot only shuts it down
+    xsock s;               // writes: (host) the link to this player; (player) the host's, at station 0. Read and set
+                           // atomically (slot_sock): the thread that reads a link owns its socket and closes it; closing
+                           // a slot only shuts it down, with no lock
     uint32_t tag;          // (host) which player's link this is (a station's next player gets another)
-    uint64_t sent_ms;      // the last frame sent (the keepalive's PING after LINK_PING_MS without one)
-    pthread_mutex_t wmu;   // writes on s
+    uint64_t sent_ms;      // the last frame sent, atomic (the keepalive's PING after LINK_PING_MS without one)
+    pthread_mutex_t wmu;   // one writer at a time on s (never taken with mu held, nor waited for long)
 } Slot;
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t join_mu = PTHREAD_MUTEX_INITIALIZER;  // (host) one player welcomed at a time (never under mu)
 static int st = XPL_OFF, role;  // role 1 host, 2 player
 static uint32_t gen;            // changes when a session ends: threads of an older one stop
 static int me = -1;
@@ -631,7 +649,10 @@ static int lan_port;            // (host) the LAN listener's TCP port, 0 none
 static uint64_t lan_id;         // (host) the hub's id in the LAN's answers
 static struct sockaddr_in join_addr;  // (player) a hub found on the LAN: the host's address
 static bool join_lan;
-static int links_pending, links_live;  // (host) connections without HELLO yet, and all the links' threads
+// (host) connections without HELLO yet, from the LAN and through the server (each its own cap, so the LAN's can't keep
+// the internet's out), the LAN's by address, and all the links' threads
+static int pending_lan, pending_srv, links_live;
+static struct { uint32_t ip; int n; } pending_ip[MAX_PENDING];
 static struct { int kind, station; } evq[EVQ];
 static int ev_r, ev_w;
 typedef struct { uint8_t from; uint16_t len; uint8_t data[XPL_MAX_DATA]; } Rx;
@@ -666,38 +687,65 @@ static void get_peer(const uint8_t *b, XplPeer *p) {
     memcpy(p->nick, b + 76, 63);
 }
 static bool game_ok(int g) { return g == XPL_GAME_XX || g == XPL_GAME_GU; }
-// A frame on a slot's link; one that can't be sent (closed, or stuck for SEND_TIMEOUT_MS, or with wait_ms not even room
-// to start within wait_ms) shuts the link down: its reader ends it. Never called with mu held (it can wait)
-static bool slot_send_w(Slot *sl, int wait_ms, uint8_t type, const void *a, uint32_t alen, const void *b, uint32_t blen) {
-    pthread_mutex_lock(&sl->wmu);
-    bool ok = sl->s != XBAD && (wait_ms <= 0 || wait_io(sl->s, wait_ms, true) > 0) && frame_send(sl->s, type, a, alen, b, blen);
-    if (ok) {
-        sl->sent_ms = now_ms();
-    } else if (sl->s != XBAD) {
-        shutdown(sl->s, 2);
-        sl->s = XBAD;
-    }
-    pthread_mutex_unlock(&sl->wmu);
-    return ok;
+
+static xsock slot_sock(Slot *sl) { return __atomic_load_n(&sl->s, __ATOMIC_ACQUIRE); }
+static void slot_set(Slot *sl, xsock s) {
+    __atomic_store_n(&sl->sent_ms, now_ms(), __ATOMIC_RELEASE);
+    __atomic_store_n(&sl->s, s, __ATOMIC_RELEASE);
 }
-#define slot_send(sl, ...) slot_send_w(sl, 0, __VA_ARGS__)
-static void slot_close(Slot *sl) {  // (mu held) the link shut down: its reader wakes, ends and closes it
-    pthread_mutex_lock(&sl->wmu);
-    if (sl->s != XBAD) {
-        shutdown(sl->s, 2);
-        sl->s = XBAD;
-    }
-    pthread_mutex_unlock(&sl->wmu);
+static bool slot_kill(Slot *sl, xsock s) {  // that link shut down (if it is still the slot's): its reader ends it
+    xsock want = s;
+    if (s == XBAD || !__atomic_compare_exchange_n(&sl->s, &want, XBAD, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return false;
+    shutdown(s, 2);
+    return true;
+}
+static void slot_dropped(Slot *sl, uint32_t tag);
+static void slot_close(Slot *sl) {  // (mu held: no lock taken) the link shut down: its reader wakes, ends and closes it
+    xsock s = __atomic_exchange_n(&sl->s, XBAD, __ATOMIC_ACQ_REL);
+    if (s != XBAD) shutdown(s, 2);
 }
 static void slot_release(Slot *sl, xsock s) {  // (the link's reader, as it ends) its socket no longer the slot's
-    pthread_mutex_lock(&sl->wmu);
-    if (sl->s == s) sl->s = XBAD;
+    xsock want = s;
+    __atomic_compare_exchange_n(&sl->s, &want, XBAD, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+static bool lock_within(pthread_mutex_t *m, int ms) {  // (the lock within ms, or not)
+    if (!pthread_mutex_trylock(m)) return true;
+    for (uint64_t end = now_ms() + (uint64_t)(ms > 0 ? ms : 0); now_ms() < end;) {
+        sleep_ms(1);
+        if (!pthread_mutex_trylock(m)) return true;
+    }
+    return false;
+}
+// A frame on a slot's link, waiting at most wait_ms for the slot's write lock and for room in its buffer. With no room
+// by then the frame is dropped, and with `must` the link ends (a JOIN, LEAVE or WELCOME missed leaves the player's tables
+// wrong; the game's own data held a second means the other end stopped reading). A send that fails ends the link. Never
+// called with mu held
+enum { W_RELAY = 0, W_CONTROL = 100 };  // (the waits: a relayed batch or a PING, dropped at once; a station's news)
+static bool slot_send_w(Slot *sl, int wait_ms, bool must, uint8_t type, const void *a, uint32_t alen, const void *b,
+                        uint32_t blen) {
+    uint64_t t0 = now_ms();
+    xsock s = slot_sock(sl);
+    if (s == XBAD) return false;
+    if (!lock_within(&sl->wmu, wait_ms)) {
+        uint32_t tag = __atomic_load_n(&sl->tag, __ATOMIC_ACQUIRE);
+        if (must && slot_kill(sl, s)) slot_dropped(sl, tag);
+        return false;
+    }
+    s = slot_sock(sl);
+    uint32_t tag = __atomic_load_n(&sl->tag, __ATOMIC_ACQUIRE);  // (whose link s is)
+    int left = wait_ms - (int)(now_ms() - t0);
+    int room = s == XBAD ? -1 : wait_io(s, left > 0 ? left : 0, true);
+    bool ok = room > 0 && frame_send(s, type, a, alen, b, blen);
+    if (ok) __atomic_store_n(&sl->sent_ms, now_ms(), __ATOMIC_RELEASE);
     pthread_mutex_unlock(&sl->wmu);
+    if (!ok && s != XBAD && (room != 0 || must) && slot_kill(sl, s)) slot_dropped(sl, tag);
+    return ok;
 }
 static void reset_locked(void) {
     for (int i = 0; i < XPL_MAX_PEERS; i++) {
         slot_close(&slots[i]);
-        slots[i].used = false;
+        slots[i].used = slots[i].joining = false;
     }
     if (ctl != XBAD) {
         shutdown(ctl, 2);  // (the host thread closes it)
@@ -732,9 +780,51 @@ static int recipients_locked(Slot **out, int except) {
         if (slots[i].used && i != except) out[n++] = &slots[i];
     return n;
 }
+static void host_gone_locked(const char *how) {  // (player, mu held) everyone leaves, then the session ends
+    XLOG("[xplay] the host's link %s\n", how);
+    for (int i = 0; i < XPL_MAX_PEERS; i++)
+        if (slots[i].used && i != me) {
+            slots[i].used = false;
+            push_event(XPL_EV_LEAVE, i);
+        }
+    push_event(XPL_EV_ENDED, -1);
+    st = XPL_FAILED;
+}
+// A link a send ended (stuck, or failed): its player leaves now, not when its reader wakes (a read waiting on a socket
+// that was shut down doesn't wake on every system before its deadline). Once: the reader then finds the slot not its own
+static void slot_dropped(Slot *sl, uint32_t tag) {
+    Slot *to[XPL_MAX_PEERS];
+    int nto = 0, sta = (int)(sl - slots);
+    pthread_mutex_lock(&mu);
+    if (role == 1 && sta > 0 && sl->used && sl->tag == tag) {
+        sl->used = false;
+        nto = recipients_locked(to, sta);
+        push_event(XPL_EV_LEAVE, sta);
+        relist_due = true;
+        XLOG("[xplay] station %d's link is stuck or broken: it left\n", sta);
+    } else if (role == 2 && sta == 0 && sl->tag == tag && st == XPL_UP) {
+        host_gone_locked("is stuck or broken");
+    }
+    pthread_mutex_unlock(&mu);
+    uint8_t b = (uint8_t)sta;
+    for (int i = 0; i < nto; i++) slot_send_w(to[i], W_CONTROL, true, L_LEAVE, &b, 1, NULL, 0);
+}
 
-// (host) a player's link: HELLO, then DATA / PING / BYE until it closes, goes quiet for LINK_DEAD_MS, or the session ends
-typedef struct { xsock s; uint32_t gen; } Attach;
+// (host) a player's link: HELLO; WELCOME before anything else reaches it (one player welcomed at a time: everyone knows
+// everyone after); then DATA / PING / BYE until it closes, goes quiet for LINK_DEAD_MS, or the session ends
+typedef struct { xsock s; uint32_t gen, ip; bool lan; } Attach;
+static void pending_done_locked(const Attach *a) {
+    if (!a->lan) {
+        pending_srv--;
+        return;
+    }
+    pending_lan--;
+    for (int i = 0; i < MAX_PENDING; i++)
+        if (pending_ip[i].n && pending_ip[i].ip == a->ip) {
+            pending_ip[i].n--;
+            break;
+        }
+}
 static void *guest_thread(void *arg) {
     Attach a = *(Attach *)arg;
     free(arg);
@@ -742,54 +832,82 @@ static void *guest_thread(void *arg) {
     uint8_t type = 0;
     set_timeout(a.s, HELLO_MS);
     int n = frame_recv(a.s, &type, buf, HELLO_SIZE + 64);
-    uint16_t gv = 0;
-    if (n >= HELLO_SIZE) gv = buf[1];
-    bool hello = n >= HELLO_SIZE && type == L_HELLO && gv == LINK_VERSION && game_ok(buf[0]) &&
+    bool hello = n >= HELLO_SIZE && type == L_HELLO && buf[1] == LINK_VERSION && game_ok(buf[0]) &&
                  !memcmp(buf + 4 + PEER_REC, g_room, 16);
+    XplPeer p;
+    memset(&p, 0, sizeof p);
+    if (hello) {
+        get_peer(buf + 4, &p);
+        p.game = buf[0];
+    }
     pthread_mutex_lock(&mu);
-    links_pending--;
+    pending_done_locked(&a);
+    pthread_mutex_unlock(&mu);
     int sta = -1;
     Slot *sl = NULL;
     uint32_t tag = 0;
-    Slot *to[XPL_MAX_PEERS];
-    int nto = 0;
-    XplPeer p;
-    memset(&p, 0, sizeof p);
-    uint8_t w[2 + XPL_MAX_PEERS * PEER_REC];
-    int k = 0;
-    if (hello && a.gen == gen && role == 1) {
-        get_peer(buf + 4, &p);
-        p.game = buf[0];
-        for (int i = 1; i < listing.max && i < XPL_MAX_PEERS; i++)
-            if (!slots[i].used) { sta = i; break; }
-    }
-    if (hello && sta > 0) {
-        p.station = (uint8_t)sta;
-        sl = &slots[sta];
-        tag = ++next_tag;
-        pthread_mutex_lock(&sl->wmu);
-        sl->s = a.s;
-        sl->sent_ms = now_ms();
-        pthread_mutex_unlock(&sl->wmu);
-        sl->used = true, sl->p = p, sl->tag = tag;
-        for (int i = 0; i < XPL_MAX_PEERS; i++)  // WELCOME: everyone (the player too); JOIN to the others
-            if (slots[i].used) put_peer(w + 2 + k++ * PEER_REC, &slots[i].p);
-        w[0] = (uint8_t)sta, w[1] = (uint8_t)k;
-        nto = recipients_locked(to, sta);
-        push_event(XPL_EV_JOIN, sta);
-        relist_due = true;
-    }
-    pthread_mutex_unlock(&mu);
     if (!hello) {
         XLOG("[xplay] a player's link gave no hello of this version and key (%d, type %u)\n", n, n >= 0 ? type : 0);
-    } else if (sta <= 0) {
-        frame_send(a.s, L_FULL, NULL, 0, NULL, 0);
     } else {
-        uint8_t rec[PEER_REC];
-        put_peer(rec, &p);
-        for (int i = 0; i < nto; i++) slot_send(to[i], L_JOIN, rec, PEER_REC, NULL, 0);
-        slot_send(sl, L_WELCOME, w, 2 + k * PEER_REC, NULL, 0);
-        XLOG("[xplay] %s (%s, %s) joined as station %d\n", p.name, p.game == XPL_GAME_XX ? "XX" : "GU", p.nick, sta);
+        pthread_mutex_lock(&join_mu);
+        uint8_t w[2 + XPL_MAX_PEERS * PEER_REC];
+        int k = 0;
+        uint32_t welcomed = 0;  // (the stations the WELCOME named)
+        pthread_mutex_lock(&mu);
+        if (a.gen == gen && role == 1)
+            for (int i = 1; i < listing.max && i < XPL_MAX_PEERS; i++)
+                if (!slots[i].used && !slots[i].joining) { sta = i; break; }
+        if (sta > 0) {
+            p.station = (uint8_t)sta;
+            sl = &slots[sta];
+            sl->joining = true;
+            for (int i = 0; i < XPL_MAX_PEERS; i++)
+                if (slots[i].used) put_peer(w + 2 + k++ * PEER_REC, &slots[i].p), welcomed |= 1u << i;
+            put_peer(w + 2 + k++ * PEER_REC, &p);
+            w[0] = (uint8_t)sta, w[1] = (uint8_t)k;
+        }
+        pthread_mutex_unlock(&mu);
+        bool in = false;
+        if (sta <= 0) {
+            frame_send(a.s, L_FULL, NULL, 0, NULL, 0);
+        } else if (wait_io(a.s, W_CONTROL, true) > 0 && frame_send(a.s, L_WELCOME, w, 2 + k * PEER_REC, NULL, 0)) {
+            // now the game, the relays and the keepalive see the player; JOIN to the others; a LEAVE it missed meanwhile
+            Slot *to[XPL_MAX_PEERS];
+            int nto = 0, gone[XPL_MAX_PEERS], ngone = 0;
+            pthread_mutex_lock(&mu);
+            sl->joining = false;
+            if (a.gen == gen && role == 1) {
+                tag = ++next_tag;
+                __atomic_store_n(&sl->tag, tag, __ATOMIC_RELEASE);
+                sl->used = true, sl->p = p;
+                slot_set(sl, a.s);
+                nto = recipients_locked(to, sta);
+                for (int i = 0; i < XPL_MAX_PEERS; i++)
+                    if ((welcomed >> i & 1) && !slots[i].used) gone[ngone++] = i;
+                push_event(XPL_EV_JOIN, sta);
+                relist_due = true;
+                in = true;
+            }
+            pthread_mutex_unlock(&mu);
+            if (in) {
+                uint8_t rec[PEER_REC];
+                put_peer(rec, &p);
+                for (int i = 0; i < nto; i++) slot_send_w(to[i], W_CONTROL, true, L_JOIN, rec, PEER_REC, NULL, 0);
+                for (int i = 0; i < ngone; i++) {
+                    uint8_t b = (uint8_t)gone[i];
+                    slot_send_w(sl, W_CONTROL, true, L_LEAVE, &b, 1, NULL, 0);
+                }
+                XLOG("[xplay] %s (%s, %s) joined as station %d\n", p.name, p.game == XPL_GAME_XX ? "XX" : "GU", p.nick, sta);
+            }
+        } else {
+            pthread_mutex_lock(&mu);
+            sl->joining = false;
+            pthread_mutex_unlock(&mu);
+        }
+        pthread_mutex_unlock(&join_mu);
+        if (!in) sta = -1;
+    }
+    if (sta > 0) {
         set_timeout(a.s, LINK_DEAD_MS);
         for (;;) {
             n = frame_recv(a.s, &type, buf, MAX_FRAME);
@@ -802,14 +920,15 @@ static void *guest_thread(void *arg) {
             Slot *d = live && dst > 0 && dst < XPL_MAX_PEERS && dst != sta && slots[dst].used ? &slots[dst] : NULL;
             pthread_mutex_unlock(&mu);
             if (!live) break;
-            if (d) {
+            if (d) {  // (a player whose buffer is full doesn't hold the others: the batch is dropped)
                 buf[0] = (uint8_t)sta;
-                slot_send(d, L_DATA, buf, (uint32_t)n, NULL, 0);
+                slot_send_w(d, W_RELAY, false, L_DATA, buf, (uint32_t)n, NULL, 0);
             }
         }
         if (n < 0) XLOG("[xplay] station %d's link closed or went quiet\n", sta);
+        Slot *to[XPL_MAX_PEERS];
+        int nto = 0;
         pthread_mutex_lock(&mu);
-        nto = 0;
         if (a.gen == gen && sl->used && sl->tag == tag) {
             sl->used = false;
             nto = recipients_locked(to, sta);
@@ -820,7 +939,7 @@ static void *guest_thread(void *arg) {
         slot_release(sl, a.s);
         pthread_mutex_unlock(&mu);
         uint8_t b = (uint8_t)sta;
-        for (int i = 0; i < nto; i++) slot_send(to[i], L_LEAVE, &b, 1, NULL, 0);
+        for (int i = 0; i < nto; i++) slot_send_w(to[i], W_CONTROL, true, L_LEAVE, &b, 1, NULL, 0);
     }
     shutdown(a.s, 2);
     xclose(a.s);
@@ -829,17 +948,33 @@ static void *guest_thread(void *arg) {
     pthread_mutex_unlock(&mu);
     return NULL;
 }
-// (host) A new link's thread, if there is room: MAX_PENDING connections without HELLO and MAX_LINKS in all; else the
-// connection is closed at once (false). (mu not held)
-static bool start_guest(xsock c, uint32_t g) {
+// (host) A new link's thread, if there is room: MAX_PENDING connections without HELLO from the LAN (at most
+// PENDING_PER_IP from one address) and as many through the server, MAX_LINKS in all; else the connection is closed at
+// once (false). (mu not held)
+static bool start_guest(xsock c, uint32_t g, bool lan, uint32_t ip) {
     pthread_mutex_lock(&mu);
-    bool room = g == gen && role == 1 && links_pending < MAX_PENDING && links_live < MAX_LINKS;
-    if (room) links_pending++, links_live++;
+    int slot_ip = -1, from_ip = 0;
+    if (lan)
+        for (int i = 0; i < MAX_PENDING; i++) {
+            if (pending_ip[i].n && pending_ip[i].ip == ip) from_ip = pending_ip[i].n, slot_ip = i;
+            else if (!pending_ip[i].n && slot_ip < 0) slot_ip = i;
+        }
+    bool room = g == gen && role == 1 && links_live < MAX_LINKS &&
+                (lan ? pending_lan < MAX_PENDING && from_ip < PENDING_PER_IP && slot_ip >= 0 : pending_srv < MAX_PENDING);
+    if (room) {
+        links_live++;
+        if (!lan) {
+            pending_srv++;
+        } else {
+            pending_lan++;
+            pending_ip[slot_ip].ip = ip, pending_ip[slot_ip].n++;
+        }
+    }
     pthread_mutex_unlock(&mu);
     Attach *at = room ? malloc(sizeof *at) : NULL;
     pthread_t th;
     if (at) {
-        at->s = c, at->gen = g;
+        at->s = c, at->gen = g, at->lan = lan, at->ip = ip;
         if (!pthread_create(&th, NULL, guest_thread, at)) {
             pthread_detach(th);
             return true;
@@ -847,8 +982,10 @@ static bool start_guest(xsock c, uint32_t g) {
         free(at);
     }
     if (room) {
+        Attach none = {c, g, ip, lan};
         pthread_mutex_lock(&mu);
-        links_pending--, links_live--;
+        pending_done_locked(&none);
+        links_live--;
         pthread_mutex_unlock(&mu);
     } else {
         static uint64_t said;
@@ -950,7 +1087,7 @@ static void *host_thread(void *arg) {
             xclose(a);
             continue;
         }
-        start_guest(a, g);
+        start_guest(a, g, false, 0);
     }
     pthread_mutex_lock(&mu);
     if (ctl == s) ctl = XBAD;
@@ -961,7 +1098,8 @@ static void *host_thread(void *arg) {
 }
 
 // (host) The hub on the LAN: its players' TCP connections (each one a link, as a splice gives the host) and the
-// answers to the searches' probes, until the session ends (the generation changes)
+// answers to the searches' probes (at most LAN_ANSWERS_IP a second to one address, LAN_ANSWERS to all), until the
+// session ends (the generation changes)
 typedef struct { xsock t, u; uint32_t gen; } LanHost;
 static void *lan_thread(void *arg) {
     LanHost h = *(LanHost *)arg;
@@ -969,6 +1107,8 @@ static void *lan_thread(void *arg) {
     static __thread uint8_t a[LAN_PROBE + 16 > LAN_ANSWER ? LAN_PROBE + 16 : LAN_ANSWER];
     uint64_t window = 0, outside_said = 0;
     int answers = 0;
+    struct { uint32_t ip; int n; } by_ip[16];
+    memset(by_ip, 0, sizeof by_ip);
     for (;;) {
         pthread_mutex_lock(&mu);
         bool live = h.gen == gen;
@@ -992,7 +1132,8 @@ static void *lan_thread(void *arg) {
                     sock_setup(c);
                     char ip[32];
                     snprintf(ip, sizeof ip, "%s", inet_ntoa(from.sin_addr));
-                    if (start_guest(c, h.gen)) XLOG("[xplay] a player comes from the local network (%s)\n", ip);
+                    if (start_guest(c, h.gen, true, from.sin_addr.s_addr))
+                        XLOG("[xplay] a player comes from the local network (%s)\n", ip);
                 }
             }
         }
@@ -1000,11 +1141,23 @@ static void *lan_thread(void *arg) {
             struct sockaddr_in from;
             socklen_t fl = sizeof from;
             int n = recvfrom(h.u, (char *)a, LAN_PROBE + 16, 0, (struct sockaddr *)&from, &fl);
-            if (n != LAN_PROBE || !lan_head_ok(a, "XPLQ") || !private_addr(&from)) continue;
+            if (n != LAN_PROBE || !lan_head_ok(a, "XPLQ")) continue;
+            if (!private_addr(&from)) {
+                if (now_ms() - outside_said > 10000) {
+                    outside_said = now_ms();
+                    XLOG("[xplay] a search from outside the local network (%s) not answered\n", inet_ntoa(from.sin_addr));
+                }
+                continue;
+            }
             uint64_t t = now_ms();
-            if (t - window >= 1000) window = t, answers = 0;
-            if (answers >= LAN_ANSWERS) continue;  // (at most LAN_ANSWERS a second)
-            answers++;
+            if (t - window >= 1000) window = t, answers = 0, memset(by_ip, 0, sizeof by_ip);
+            int at = -1;
+            for (int i = 0; i < 16 && at < 0; i++)
+                if (by_ip[i].n && by_ip[i].ip == from.sin_addr.s_addr) at = i;
+            for (int i = 0; i < 16 && at < 0; i++)
+                if (!by_ip[i].n) at = i, by_ip[i].ip = from.sin_addr.s_addr;
+            if (answers >= LAN_ANSWERS || at < 0 || by_ip[at].n >= LAN_ANSWERS_IP) continue;
+            answers++, by_ip[at].n++;
             uint64_t nonce;
             memcpy(&nonce, a + 24, 8);
             pthread_mutex_lock(&mu);
@@ -1083,7 +1236,7 @@ static bool lan_open_locked(void) {
 }
 
 // The session's keepalive: a PING on each link that sent nothing for LINK_PING_MS (the other end's read deadline is
-// LINK_DEAD_MS), until the session ends
+// LINK_DEAD_MS), until the session ends; dropped if that link has no room right now (no lock is waited for)
 static void *keepalive_thread(void *arg) {
     uint32_t g = (uint32_t)(uintptr_t)arg;
     for (;;) {
@@ -1099,12 +1252,11 @@ static void *keepalive_thread(void *arg) {
         for (int i = 0; i < XPL_MAX_PEERS; i++) {
             Slot *sl = &slots[i];
             bool mine = role == 1 ? i > 0 && sl->used : i == 0;
-            pthread_mutex_lock(&sl->wmu);
-            if (mine && sl->s != XBAD && t - sl->sent_ms >= LINK_PING_MS) due[n++] = sl;
-            pthread_mutex_unlock(&sl->wmu);
+            if (mine && slot_sock(sl) != XBAD && t - __atomic_load_n(&sl->sent_ms, __ATOMIC_ACQUIRE) >= LINK_PING_MS)
+                due[n++] = sl;
         }
         pthread_mutex_unlock(&mu);
-        for (int i = 0; i < n; i++) slot_send(due[i], L_PING, NULL, 0, NULL, 0);
+        for (int i = 0; i < n; i++) slot_send_w(due[i], W_RELAY, false, L_PING, NULL, 0, NULL, 0);
     }
     return NULL;
 }
@@ -1158,15 +1310,24 @@ static void *join_thread(void *arg) {
             XLOG("[xplay] joining through the hub server failed (%d, type %u)\n", n, n >= 0 ? type : 0);
             return NULL;
         }
-    } else {
-        set_timeout(s, 12000);
     }
     uint8_t hello[HELLO_SIZE];
     hello[0] = mine.game, hello[1] = LINK_VERSION, hello[2] = hello[3] = 0;
     put_peer(hello + 4, &mine);
     memcpy(hello + 4 + PEER_REC, g_room, 16);
     type = 0;
-    n = frame_send(s, L_HELLO, hello, sizeof hello, NULL, 0) ? frame_recv(s, &type, buf, MAX_FRAME) : -1;
+    n = frame_send(s, L_HELLO, hello, sizeof hello, NULL, 0) ? 0 : -1;
+    // WELCOME (or FULL) first: anything else before it is passed over, within the HELLO's time
+    for (uint64_t end = now_ms() + 12000; n >= 0;) {
+        int left = (int)(end - now_ms());
+        if (left <= 0) {
+            n = -1;
+            break;
+        }
+        set_timeout(s, left);
+        n = frame_recv(s, &type, buf, MAX_FRAME);
+        if (n >= 0 && (type == L_WELCOME || type == L_FULL)) break;
+    }
     pthread_mutex_lock(&mu);
     // (the stations are the host's word: mine one of the players', the others' within the tables)
     bool welcome = n >= 2 && type == L_WELCOME && buf[0] >= 1 && buf[0] < XPL_MAX_PEERS && buf[1] <= XPL_MAX_PEERS;
@@ -1190,10 +1351,8 @@ static void *join_thread(void *arg) {
         if (p.station != me) push_event(XPL_EV_JOIN, p.station);
     }
     slots[me].used = true;
-    pthread_mutex_lock(&slots[0].wmu);
-    slots[0].s = s;  // (the host's link: all data goes through it)
-    slots[0].sent_ms = now_ms();
-    pthread_mutex_unlock(&slots[0].wmu);
+    __atomic_store_n(&slots[0].tag, ++next_tag, __ATOMIC_RELEASE);
+    slot_set(&slots[0], s);  // (the host's link: all data goes through it)
     st = XPL_UP;
     pthread_mutex_unlock(&mu);
     XLOG("[xplay] joined hub %llx as station %d (%d in it)%s\n", (unsigned long long)hub, me, k,
@@ -1224,16 +1383,7 @@ static void *join_thread(void *arg) {
         pthread_mutex_unlock(&mu);
     }
     pthread_mutex_lock(&mu);
-    if (g == gen) {  // the host is gone: everyone leaves, then the session ends
-        XLOG("[xplay] the host's link closed%s\n", n < 0 ? " or went quiet" : "");
-        for (int i = 0; i < XPL_MAX_PEERS; i++)
-            if (slots[i].used && i != me) {
-                slots[i].used = false;
-                push_event(XPL_EV_LEAVE, i);
-            }
-        push_event(XPL_EV_ENDED, -1);
-        st = XPL_FAILED;
-    }
+    if (g == gen && st == XPL_UP) host_gone_locked(n < 0 ? "closed or went quiet" : "closed");  // (once: a send may have)
     slot_release(&slots[0], s);
     pthread_mutex_unlock(&mu);
     shutdown(s, 2);
@@ -1305,23 +1455,17 @@ void xpl_update(const XplListing *l) {
 }
 void xpl_leave(void) {
     init_slots();
-    // BYE on each link, without waiting (a stuck link isn't waited for: its socket is shut down next all the same)
+    // BYE on each link that has room now, without waiting for anything (a stuck link is shut down next all the same,
+    // and its other end sees it close)
     Slot *bye[XPL_MAX_PEERS];
     int n = 0;
     pthread_mutex_lock(&mu);
     bool was = role != 0;
     if (role)
         for (int i = 0; i < XPL_MAX_PEERS; i++)
-            if (slots[i].s != XBAD) bye[n++] = &slots[i];
+            if (slot_sock(&slots[i]) != XBAD) bye[n++] = &slots[i];
     pthread_mutex_unlock(&mu);
-    for (int i = 0; i < n; i++) {
-        pthread_mutex_lock(&bye[i]->wmu);
-        if (bye[i]->s != XBAD) {
-            nonblocking(bye[i]->s, true);
-            frame_send(bye[i]->s, L_BYE, NULL, 0, NULL, 0);
-        }
-        pthread_mutex_unlock(&bye[i]->wmu);
-    }
+    for (int i = 0; i < n; i++) slot_send_w(bye[i], W_RELAY, false, L_BYE, NULL, 0, NULL, 0);
     pthread_mutex_lock(&mu);
     reset_locked();
     ev_r = ev_w = rx_r = rx_w = 0;
@@ -1364,7 +1508,8 @@ bool xpl_send(int to, const void *data, uint32_t len) {
     if (role == 1 && to != 0 && slots[to].used) sl = &slots[to];
     else if (role == 2 && st == XPL_UP) sl = &slots[0];
     pthread_mutex_unlock(&mu);
-    return sl && slot_send_w(sl, GAME_SEND_WAIT_MS, L_DATA, h, 4, data, len);
+    // (the lock and the room within GAME_SEND_WAIT_MS all told: a link stuck longer ends, the game goes on)
+    return sl && slot_send_w(sl, GAME_SEND_WAIT_MS, true, L_DATA, h, 4, data, len);
 }
 int xpl_recv(int *from, void *buf, uint32_t cap) {
     pthread_mutex_lock(&mu);
