@@ -1915,6 +1915,14 @@ void hub_check(std::vector<Row> &rows) {
         online_then(server, []() { ldn_hub_check(s.draft.ldn_server, s.draft.ldn_key); });
     };
     rows.push_back(std::move(r));
+    // (1.0.3) It answered "another version" (errVersion): a server that doesn't take this port's link protocol (another
+    // port's, or one that only lists other games' hubs) - not one that is down, so trying again changes nothing
+    if (status == HUB_VERSION)
+        note(rows, "server.check.why",
+             xl("This hub server answered that it runs another version: it doesn't host this app's hubs (another port's "
+                "server, for one). Choose another server in Hub server.",
+                "Este servidor de salas respondió que usa otra versión: no aloja las salas de esta app (el servidor de "
+                "otro port, por ejemplo). Elige otro servidor en Servidor de salas."));
 }
 // The keybinds' rows (config.h BIND_*): what each is called
 const char *const bind_titles[] = {"Move forward", "Move back", "Move left", "Move right", "Walk", "Camera up",

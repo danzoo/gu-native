@@ -618,7 +618,7 @@ static inline const char *settings_text(int language, const char *english) {
         {"Can't reach the hub server %s", "No se puede conectar con el servidor de salas %s"},
         {"Lost the connection to the hub server %s", "Se perdió la conexión con el servidor de salas %s"},
         {"The hub server %s is busy", "El servidor de salas %s está ocupado"},
-        {"The hub server %s runs another version", "El servidor de salas %s usa otra versión"},
+        {"The hub server %s doesn't host this app's hubs (another version)", "El servidor de salas %s no aloja las salas de esta app (otra versión)"},
         {"The hub server %s refused the request", "El servidor de salas %s rechazó la petición"},
         {"The hub server %s did not answer", "El servidor de salas %s no responde"},
         {"Your hub is not listed online. Trying again...", "Tu sala no aparece en línea. Reintentando..."},
