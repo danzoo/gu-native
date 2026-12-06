@@ -632,6 +632,8 @@ int xpl_list(XplHub *out, int max) {
 // one could still use it, and a link is known by its object, not by its descriptor's number.
 #define LINK_QUEUE (1 << 20)
 typedef struct QItem { struct QItem *next; uint32_t len; uint8_t data[]; } QItem;
+// (what an item takes in memory, counted against LINK_QUEUE: the frame, the item, and the allocator's own share)
+#define QITEM_COST(q) ((size_t)(q)->len + sizeof(QItem) + 32)
 typedef struct Link {
     xsock s;
     int refs;                 // (atomic)
@@ -680,6 +682,27 @@ static void link_close_after(Link *l) {  // (an owner) what is queued goes, then
     pthread_cond_broadcast(&l->qcv);
     pthread_mutex_unlock(&l->qmu);
 }
+// (an owner, leaving or starting again) what was still queued is dropped, a BYE alone goes, then the link ends: a
+// session over isn't held by a backlog to a slow peer
+static void link_bye(Link *l) {
+    uint32_t size = 1;
+    QItem *bye = malloc(sizeof *bye + 5);
+    pthread_mutex_lock(&l->qmu);
+    if (!l->dead && !l->closing) {
+        for (QItem *q = l->head, *n; q; q = n) n = q->next, free(q);
+        l->head = l->tail = NULL, l->qbytes = 0;
+        if (bye) {
+            bye->next = NULL, bye->len = 5;
+            memcpy(bye->data, &size, 4);
+            bye->data[4] = L_BYE;
+            l->head = l->tail = bye, l->qbytes = QITEM_COST(bye), bye = NULL;
+        }
+    }
+    l->closing = true;
+    pthread_cond_broadcast(&l->qcv);
+    pthread_mutex_unlock(&l->qmu);
+    free(bye);
+}
 // A frame into the link's queue: 0 queued, 1 not (the link ended), 2 the queue is full (the peer stopped reading)
 enum { Q_OK, Q_GONE, Q_FULL };
 static int link_put(Link *l, uint8_t type, const void *a, uint32_t alen, const void *b, uint32_t blen) {
@@ -692,11 +715,11 @@ static int link_put(Link *l, uint8_t type, const void *a, uint32_t alen, const v
     if (alen) memcpy(q->data + 5, a, alen);
     if (blen) memcpy(q->data + 5 + alen, b, blen);
     pthread_mutex_lock(&l->qmu);
-    int r = l->dead || l->closing ? Q_GONE : l->qbytes + q->len > LINK_QUEUE ? Q_FULL : Q_OK;
+    int r = l->dead || l->closing ? Q_GONE : l->qbytes + QITEM_COST(q) > LINK_QUEUE ? Q_FULL : Q_OK;
     if (r == Q_OK) {
         if (l->tail) l->tail->next = q;
         else l->head = q;
-        l->tail = q, l->qbytes += q->len;
+        l->tail = q, l->qbytes += QITEM_COST(q);
         pthread_cond_signal(&l->qcv);
     }
     pthread_mutex_unlock(&l->qmu);
@@ -807,7 +830,7 @@ static void slot_put_locked(int sta, uint8_t type, const void *a, uint32_t alen,
 static void reset_locked(void) {
     for (int i = 0; i < XPL_MAX_PEERS; i++) {
         if (slots[i].link) {
-            link_close_after(slots[i].link);  // (a BYE queued goes first; its writer ends it then)
+            link_bye(slots[i].link);  // (what was queued dropped, a BYE alone; its writer ends it then)
             link_unref(slots[i].link);
             slots[i].link = NULL;
         }
@@ -842,7 +865,7 @@ static void *writer_thread(void *arg) {
         if (q) {
             l->head = q->next;
             if (!l->head) l->tail = NULL;
-            l->qbytes -= q->len;
+            l->qbytes -= QITEM_COST(q);
         }
         pthread_mutex_unlock(&l->qmu);
         if (!q) break;  // (ended, or closing with nothing left)
@@ -1498,11 +1521,10 @@ void xpl_update(const XplListing *l) {
     pthread_mutex_unlock(&mu);
 }
 void xpl_leave(void) {
-    // BYE into each link's queue; the session ends at once, each writer sends what is queued and then ends its link
+    // the session ends at once: each link drops what was queued, sends a BYE alone and ends (reset_locked)
     pthread_mutex_lock(&mu);
     bool was = role != 0;
     for (int i = 0; i < XPL_MAX_PEERS; i++)
-        if (slots[i].link) link_put(slots[i].link, L_BYE, NULL, 0, NULL, 0);
     reset_locked();
     ev_r = ev_w = rx_r = rx_w = 0;
     st = XPL_OFF;

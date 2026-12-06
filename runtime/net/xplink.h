@@ -23,7 +23,8 @@
 //   PING    (both ways)       nothing: sent after 5 s without another frame; a link quiet for 60 s is gone (a phone
 //                             whose Wi-Fi or battery went sends no FIN), and so is one that can't take a frame for 8 s
 // Each link has its own queue and writer: the game's sends, the relays and the PINGs only go into it (never waiting,
-// nothing dropped); a link whose queue passes 1 MB (its peer stopped reading) ends.
+// nothing dropped); a link whose queue passes 1 MB (its peer stopped reading) ends. Leaving drops what is still queued
+// and sends a BYE alone.
 // WELCOME is the first frame a player gets (it passes over anything before it). The stations and the senders a player
 // gets are checked against the hub's tables; a host takes at most 4 connections without HELLO from the LAN (2 from one
 // address) and 4 through the server, 12 links in all, and on the LAN only from local networks' addresses.
