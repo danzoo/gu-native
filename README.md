@@ -543,15 +543,15 @@ one is based on. They haven't been fully tested on Android yet.
 
 #### Play with MHXX players
 
-Players of this app can play with players of the MHXX port (Monster Hunter XX 1.4, the game MHGU comes from, on phones and
-PCs) in the same hubs:
+Players of this app can play with players of the [MHXX port](https://github.com/khorne-hub/xx-native) (Monster Hunter XX
+1.4, the game MHGU comes from, on phones and PCs) in the same hubs:
 
 1. Under the gear, **Multiplayer**: **Play online with** on **This app's hubs** (as the app comes) and **Play with MHXX
    players** on. Save and start the game again. The MHXX players turn on **Play with MHGU players** in their
    **Multiplayer** and start again too.
 2. On the same Wi-Fi the hubs meet with no hub server. Over the internet everyone needs the same hub server, and it must
    host crossplay hubs. The app's default hub server only lists MHGU's own hubs, so while **Hub server** is left as it
-   comes, crossplay hubs go through `meoli.viewdns.net` instead, another community server run by players (not this
+   comes, crossplay hubs go through `meoli.viewdns.net` instead, another community server, run by Klark231 (not by this
    project), which is the MHXX app's default too: nothing to set. A server you type in **Hub server** (**Custom...**) is
    used for crossplay too, and must be the same on both games; if it doesn't host crossplay hubs, a notice says so. With
    **Hub server** on **Off: only your local network**, the hubs stay on the same Wi-Fi. The **Matchmaking key** isn't
@@ -567,7 +567,8 @@ monsters**, the monster HP settings and **Village quests in Hub** are off (greye
 1.4.0 of MHGU, and the MHXX players XX 1.4 (XX 1.0 and Generations don't play with MHGU).
 
 Tested on PCs (MHGU and MHXX together, through a hub server and on the same network with no server): hubs, quests from
-start to end with carving and rewards, groups of 3 and 4, players who leave; and with MHXX on a phone in a PC's hub.
+start to end with carving and rewards, groups of 3 and 4, players who leave or whose game stops; and on phones: MHGU on a
+phone in a PC's MHXX hub (through a server and on the same Wi-Fi), and MHXX on a phone in a PC's hub.
 
 ### Where things are kept
 
@@ -1095,10 +1096,13 @@ Contributed to development:
 - popzol
 - BlitzWOLF
 
+Default hub server for playing with MHXX players: meoli.viewdns.net, by Klark231.
+
 The iOS port: Moka Illustra ([mokaillustra](https://github.com/mokaillustra)), [mhgu-recomp-ios](https://github.com/mokaillustra/mhgu-recomp-ios), with KHORNE's authorization.
 
-From the same author: [MH4U for Android](https://github.com/khorne-hub/4u-native), Monster Hunter 4 Ultimate recompiled for
-Android the same way.
+From the same author, recompiled the same way for Android and PC: [MH4U](https://github.com/khorne-hub/4u-native) (Monster
+Hunter 4 Ultimate), [MH3U](https://github.com/khorne-hub/3u-native) (Monster Hunter 3 Ultimate) and
+[MHXX + Generations](https://github.com/khorne-hub/xx-native) (Monster Hunter XX and Monster Hunter Generations).
 
 The app's builder, which makes the game code on the phone, downloads Python ([python.org](https://www.python.org), PSF
 License) and [Zig](https://ziglang.org) (MIT; with LLVM, Apache 2.0 with LLVM exceptions) the first time it runs; their

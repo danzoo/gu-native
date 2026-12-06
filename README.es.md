@@ -557,8 +557,8 @@ MHGURecomp, el proyecto en el que se basa este. Todavía no se probaron a fondo 
 
 #### Jugar con jugadores de MHXX
 
-Los jugadores de esta app pueden jugar con los del port de MHXX (Monster Hunter XX 1.4, el juego del que viene MHGU, en
-teléfonos y PC) en las mismas salas:
+Los jugadores de esta app pueden jugar con los del [port de MHXX](https://github.com/khorne-hub/xx-native) (Monster Hunter
+XX 1.4, el juego del que viene MHGU, en teléfonos y PC) en las mismas salas:
 
 1. En el engranaje, **Multijugador**: **Jugar en línea con** en **Las salas de esta app** (como viene) y **Jugar con
    jugadores de MHXX** activado. Guarda y vuelve a iniciar el juego. Los jugadores de MHXX activan **Jugar con jugadores de
@@ -566,7 +566,7 @@ teléfonos y PC) en las mismas salas:
 2. En la misma Wi-Fi las salas se encuentran sin servidor de salas. Por internet todos necesitan el mismo servidor de
    salas, y tiene que alojar salas de juego cruzado. El servidor de salas predeterminado de la app solo lista las salas
    de MHGU, así que mientras **Servidor de salas** quede como viene, las salas de juego cruzado van en cambio por
-   `meoli.viewdns.net`, otro servidor de la comunidad que mantienen jugadores (no este proyecto), que también es el
+   `meoli.viewdns.net`, otro servidor de la comunidad, que mantiene Klark231 (no este proyecto), que también es el
    predeterminado de la app de MHXX: no hay nada que poner. Un servidor que escribes en **Servidor de salas** (**Otro...**)
    también se usa para el juego cruzado, y tiene que ser el mismo en los dos juegos; si no aloja salas de juego cruzado,
    un aviso lo dice. Con **Servidor de salas** en **Ninguno: solo tu red local**, las salas quedan en la misma Wi-Fi. La
@@ -583,7 +583,8 @@ apagados (en gris en el menú). Todos necesitan la versión 1.4.0 de MHGU, y los
 Generations no juegan con MHGU).
 
 Probado en PC (MHGU y MHXX juntos, por un servidor y en la misma red sin servidor): salas, misiones de principio a fin
-con tallado y recompensas, grupos de 3 y 4, jugadores que se van; y con MHXX en un teléfono en la sala de una PC.
+con tallado y recompensas, grupos de 3 y 4, jugadores que se van o cuyo juego se traba; y en teléfonos: MHGU en un
+teléfono en la sala de MHXX de una PC (por un servidor y en la misma Wi-Fi), y MHXX en un teléfono en la sala de una PC.
 
 ### Dónde se guarda cada cosa
 
@@ -1130,10 +1131,13 @@ Aportaron al desarrollo:
 - popzol
 - BlitzWOLF
 
+Servidor de salas predeterminado para jugar con jugadores de MHXX: meoli.viewdns.net, de Klark231.
+
 El port para iOS: Moka Illustra ([mokaillustra](https://github.com/mokaillustra)), [mhgu-recomp-ios](https://github.com/mokaillustra/mhgu-recomp-ios), con la autorización de KHORNE.
 
-Del mismo autor: [MH4U para Android](https://github.com/khorne-hub/4u-native), Monster Hunter 4 Ultimate recompilado para
-Android de la misma forma.
+Del mismo autor, recompilados de la misma forma para Android y PC: [MH4U](https://github.com/khorne-hub/4u-native)
+(Monster Hunter 4 Ultimate), [MH3U](https://github.com/khorne-hub/3u-native) (Monster Hunter 3 Ultimate) y
+[MHXX + Generations](https://github.com/khorne-hub/xx-native) (Monster Hunter XX y Monster Hunter Generations).
 
 El creador de la app, que crea el código del juego en el teléfono, la primera vez descarga Python
 ([python.org](https://www.python.org), licencia PSF) y [Zig](https://ziglang.org) (MIT; con LLVM, Apache 2.0 con excepciones
