@@ -59,9 +59,6 @@ enum { L_HELLO = 1, L_WELCOME, L_JOIN, L_LEAVE, L_DATA, L_BYE, L_FULL, L_PING };
 #define LINK_DEAD_MS 60000
 #define SEND_TIMEOUT_MS 8000
 #define HELLO_MS 8000
-// The game's own sends (xpl_send, on its thread): a link whose buffer stays full for GAME_SEND_WAIT_MS (the other end
-// stopped reading) ends then, so the game isn't held for SEND_TIMEOUT_MS
-#define GAME_SEND_WAIT_MS 900
 // (host) Links being set up (no HELLO yet), from the LAN and through the server each, from one LAN address, and links
 // in all, at most: a connection beyond them is closed at once, with no thread
 #define MAX_PENDING 4
@@ -175,13 +172,17 @@ static void set_opt_ms(xsock s, int opt, int ms) {
 #endif
 }
 static void set_timeout(xsock s, int ms) { set_opt_ms(s, SO_RCVTIMEO, ms); }  // (a read that waits longer fails; 0 forever)
-// Every TCP socket of the link: no SIGPIPE, no small writes held back, and a send that can't go on fails
+// Every TCP socket of the link: no SIGPIPE, no small writes held back, room for a few seconds of a hub's traffic both
+// ways (a phone's Wi-Fi resting a moment: Android's default send buffer is small), and a send that can't go on fails
+static int sock_buf_bytes = 512 << 10;
 static void sock_setup(xsock s) {
     int one = 1;
 #ifdef SO_NOSIGPIPE
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof one);
 #endif
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&sock_buf_bytes, sizeof sock_buf_bytes);
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&sock_buf_bytes, sizeof sock_buf_bytes);
     set_opt_ms(s, SO_SNDTIMEO, SEND_TIMEOUT_MS);
 }
 static void nonblocking(xsock s, bool on) {
@@ -621,25 +622,99 @@ int xpl_list(XplHub *out, int max) {
 }
 
 // ---- the session
+// A link (a player's, on the host; the host's, on a player) is an object of its own: its socket, an outbound queue and
+// a writer thread that sends it, a reader thread that reads it. Whatever the game, a relay or the keepalive sends only
+// goes into the queue (never waiting, never dropped in normal play); the writer does the waiting send. A link ends when
+// its reader sees it close or go quiet, its writer can't send for SEND_TIMEOUT_MS, or its queue passes LINK_QUEUE bytes
+// (a peer that stopped reading): it is marked, its station leaves, the others are told. Its lifetime is counted: the
+// reader, the writer and the slot that holds it each own one reference (anyone else takes one under mu for as long as it
+// uses it); only the last owner closes the socket, and only an owner shuts it down, so no descriptor is ever closed while
+// one could still use it, and a link is known by its object, not by its descriptor's number.
+#define LINK_QUEUE (1 << 20)
+typedef struct QItem { struct QItem *next; uint32_t len; uint8_t data[]; } QItem;
+typedef struct Link {
+    xsock s;
+    int refs;                 // (atomic)
+    pthread_mutex_t qmu;      // the queue (taken after mu, never the other way)
+    pthread_cond_t qcv;
+    QItem *head, *tail;
+    size_t qbytes;
+    bool dead, closing;       // dead: ended now; closing: what is queued is sent, then it ends (FULL, BYE)
+    uint64_t sent_ms;         // (atomic) the last frame sent (the keepalive's PING after LINK_PING_MS of an empty queue)
+    int station;              // (host) its station
+} Link;
+
+static Link *link_new(xsock s) {  // (one reference: the caller's, its reader)
+    Link *l = calloc(1, sizeof *l);
+    if (!l) return NULL;
+    l->s = s, l->refs = 1, l->sent_ms = now_ms(), l->station = -1;
+    pthread_mutex_init(&l->qmu, NULL);
+    pthread_cond_init(&l->qcv, NULL);
+    return l;
+}
+static void link_ref(Link *l) { __atomic_add_fetch(&l->refs, 1, __ATOMIC_ACQ_REL); }
+static void link_unref(Link *l) {
+    if (__atomic_sub_fetch(&l->refs, 1, __ATOMIC_ACQ_REL)) return;
+    for (QItem *q = l->head, *n; q; q = n) n = q->next, free(q);
+    pthread_mutex_destroy(&l->qmu);
+    pthread_cond_destroy(&l->qcv);
+    shutdown(l->s, 2);
+    xclose(l->s);
+    free(l);
+}
+// (an owner) the link ends now: its queue dropped, its writer stopped, the socket shut down (its reader wakes where the
+// system wakes a read on that)
+static void link_end(Link *l) {
+    pthread_mutex_lock(&l->qmu);
+    bool was = l->dead;
+    l->dead = true;
+    for (QItem *q = l->head, *n; q; q = n) n = q->next, free(q);
+    l->head = l->tail = NULL, l->qbytes = 0;
+    pthread_cond_broadcast(&l->qcv);
+    pthread_mutex_unlock(&l->qmu);
+    if (!was) shutdown(l->s, 2);
+}
+static void link_close_after(Link *l) {  // (an owner) what is queued goes, then the link ends
+    pthread_mutex_lock(&l->qmu);
+    l->closing = true;
+    pthread_cond_broadcast(&l->qcv);
+    pthread_mutex_unlock(&l->qmu);
+}
+// A frame into the link's queue: 0 queued, 1 not (the link ended), 2 the queue is full (the peer stopped reading)
+enum { Q_OK, Q_GONE, Q_FULL };
+static int link_put(Link *l, uint8_t type, const void *a, uint32_t alen, const void *b, uint32_t blen) {
+    uint32_t size = 1 + alen + blen;
+    QItem *q = malloc(sizeof *q + 4 + size);
+    if (!q) return Q_GONE;
+    q->next = NULL, q->len = 4 + size;
+    memcpy(q->data, &size, 4);
+    q->data[4] = type;
+    if (alen) memcpy(q->data + 5, a, alen);
+    if (blen) memcpy(q->data + 5 + alen, b, blen);
+    pthread_mutex_lock(&l->qmu);
+    int r = l->dead || l->closing ? Q_GONE : l->qbytes + q->len > LINK_QUEUE ? Q_FULL : Q_OK;
+    if (r == Q_OK) {
+        if (l->tail) l->tail->next = q;
+        else l->head = q;
+        l->tail = q, l->qbytes += q->len;
+        pthread_cond_signal(&l->qcv);
+    }
+    pthread_mutex_unlock(&l->qmu);
+    if (r != Q_OK) free(q);
+    return r;
+}
+
 typedef struct {
     bool used;
-    bool joining;          // (host) taken by a player being welcomed: not the game's yet, nor the relays'
     XplPeer p;
-    xsock s;               // writes: (host) the link to this player; (player) the host's, at station 0. Read and set
-                           // atomically (slot_sock): the thread that reads a link owns its socket and closes it; closing
-                           // a slot only shuts it down, with no lock
-    uint32_t tag;          // (host) which player's link this is (a station's next player gets another)
-    uint64_t sent_ms;      // the last frame sent, atomic (the keepalive's PING after LINK_PING_MS without one)
-    pthread_mutex_t wmu;   // one writer at a time on s (never taken with mu held, nor waited for long)
+    Link *link;  // (host) the player's link; (player) the host's, at station 0; the slot owns a reference
 } Slot;
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t join_mu = PTHREAD_MUTEX_INITIALIZER;  // (host) one player welcomed at a time (never under mu)
 static int st = XPL_OFF, role;  // role 1 host, 2 player
 static uint32_t gen;            // changes when a session ends: threads of an older one stop
 static int me = -1;
 static Slot slots[XPL_MAX_PEERS];
-static uint32_t next_tag;
 static XplPeer self;
 static XplListing listing;
 static bool relist_due;         // (host) the listing changed: the host thread sends it to the server
@@ -650,7 +725,8 @@ static uint64_t lan_id;         // (host) the hub's id in the LAN's answers
 static struct sockaddr_in join_addr;  // (player) a hub found on the LAN: the host's address
 static bool join_lan;
 // (host) connections without HELLO yet, from the LAN and through the server (each its own cap, so the LAN's can't keep
-// the internet's out), the LAN's by address, and all the links' threads
+// the internet's out), the LAN's by address, and all the links' readers (on Windows a reader whose socket was shut down
+// may wait for its deadline before it ends: it holds its place in links_live until then)
 static int pending_lan, pending_srv, links_live;
 static struct { uint32_t ip; int n; } pending_ip[MAX_PENDING];
 static struct { int kind, station; } evq[EVQ];
@@ -688,64 +764,54 @@ static void get_peer(const uint8_t *b, XplPeer *p) {
 }
 static bool game_ok(int g) { return g == XPL_GAME_XX || g == XPL_GAME_GU; }
 
-static xsock slot_sock(Slot *sl) { return __atomic_load_n(&sl->s, __ATOMIC_ACQUIRE); }
-static void slot_set(Slot *sl, xsock s) {
-    __atomic_store_n(&sl->sent_ms, now_ms(), __ATOMIC_RELEASE);
-    __atomic_store_n(&sl->s, s, __ATOMIC_RELEASE);
+static void host_gone_locked(const char *how) {  // (player, mu held) everyone leaves, then the session ends
+    XLOG("[xplay] the host's link %s\n", how);
+    for (int i = 0; i < XPL_MAX_PEERS; i++)
+        if (slots[i].used && i != me) {
+            slots[i].used = false;
+            push_event(XPL_EV_LEAVE, i);
+        }
+    push_event(XPL_EV_ENDED, -1);
+    st = XPL_FAILED;
 }
-static bool slot_kill(Slot *sl, xsock s) {  // that link shut down (if it is still the slot's): its reader ends it
-    xsock want = s;
-    if (s == XBAD || !__atomic_compare_exchange_n(&sl->s, &want, XBAD, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-        return false;
-    shutdown(s, 2);
-    return true;
-}
-static void slot_dropped(Slot *sl, uint32_t tag);
-static void slot_close(Slot *sl) {  // (mu held: no lock taken) the link shut down: its reader wakes, ends and closes it
-    xsock s = __atomic_exchange_n(&sl->s, XBAD, __ATOMIC_ACQ_REL);
-    if (s != XBAD) shutdown(s, 2);
-}
-static void slot_release(Slot *sl, xsock s) {  // (the link's reader, as it ends) its socket no longer the slot's
-    xsock want = s;
-    __atomic_compare_exchange_n(&sl->s, &want, XBAD, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-}
-static bool lock_within(pthread_mutex_t *m, int ms) {  // (the lock within ms, or not)
-    if (!pthread_mutex_trylock(m)) return true;
-    for (uint64_t end = now_ms() + (uint64_t)(ms > 0 ? ms : 0); now_ms() < end;) {
-        sleep_ms(1);
-        if (!pthread_mutex_trylock(m)) return true;
+static void slot_put_locked(int sta, uint8_t type, const void *a, uint32_t alen, const void *b, uint32_t blen);
+// (mu held; the caller owns a reference to l) A link that ended, or must: if it is still its slot's, its station leaves
+// now and the others are told (once: the slot no longer holds it after)
+static void link_gone_locked(Link *l, const char *why) {
+    if (role == 1 && l->station > 0 && l->station < XPL_MAX_PEERS && slots[l->station].link == l) {
+        int sta = l->station;
+        slots[sta].link = NULL, slots[sta].used = false;
+        push_event(XPL_EV_LEAVE, sta);
+        relist_due = true;
+        XLOG("[xplay] station %d left (%s)\n", sta, why);
+        uint8_t b = (uint8_t)sta;
+        for (int i = 1; i < XPL_MAX_PEERS; i++)
+            if (slots[i].used && i != sta) slot_put_locked(i, L_LEAVE, &b, 1, NULL, 0);
+        link_end(l);
+        link_unref(l);  // (the slot's)
+    } else if (role == 2 && slots[0].link == l) {
+        slots[0].link = NULL;
+        host_gone_locked(why);
+        link_end(l);
+        link_unref(l);
     }
-    return false;
 }
-// A frame on a slot's link, waiting at most wait_ms for the slot's write lock and for room in its buffer. With no room
-// by then the frame is dropped, and with `must` the link ends (a JOIN, LEAVE or WELCOME missed leaves the player's tables
-// wrong; the game's own data held a second means the other end stopped reading). A send that fails ends the link. Never
-// called with mu held
-enum { W_RELAY = 0, W_CONTROL = 100 };  // (the waits: a relayed batch or a PING, dropped at once; a station's news)
-static bool slot_send_w(Slot *sl, int wait_ms, bool must, uint8_t type, const void *a, uint32_t alen, const void *b,
-                        uint32_t blen) {
-    uint64_t t0 = now_ms();
-    xsock s = slot_sock(sl);
-    if (s == XBAD) return false;
-    if (!lock_within(&sl->wmu, wait_ms)) {
-        uint32_t tag = __atomic_load_n(&sl->tag, __ATOMIC_ACQUIRE);
-        if (must && slot_kill(sl, s)) slot_dropped(sl, tag);
-        return false;
-    }
-    s = slot_sock(sl);
-    uint32_t tag = __atomic_load_n(&sl->tag, __ATOMIC_ACQUIRE);  // (whose link s is)
-    int left = wait_ms - (int)(now_ms() - t0);
-    int room = s == XBAD ? -1 : wait_io(s, left > 0 ? left : 0, true);
-    bool ok = room > 0 && frame_send(s, type, a, alen, b, blen);
-    if (ok) __atomic_store_n(&sl->sent_ms, now_ms(), __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&sl->wmu);
-    if (!ok && s != XBAD && (room != 0 || must) && slot_kill(sl, s)) slot_dropped(sl, tag);
-    return ok;
+// (mu held) A frame to a station's link; a full queue ends that link (its peer stopped reading)
+static void slot_put_locked(int sta, uint8_t type, const void *a, uint32_t alen, const void *b, uint32_t blen) {
+    Link *l = slots[sta].link;
+    if (!l || link_put(l, type, a, alen, b, blen) != Q_FULL) return;
+    link_ref(l);
+    link_gone_locked(l, "too far behind");
+    link_unref(l);
 }
 static void reset_locked(void) {
     for (int i = 0; i < XPL_MAX_PEERS; i++) {
-        slot_close(&slots[i]);
-        slots[i].used = slots[i].joining = false;
+        if (slots[i].link) {
+            link_close_after(slots[i].link);  // (a BYE queued goes first; its writer ends it then)
+            link_unref(slots[i].link);
+            slots[i].link = NULL;
+        }
+        slots[i].used = false;
     }
     if (ctl != XBAD) {
         shutdown(ctl, 2);  // (the host thread closes it)
@@ -759,59 +825,56 @@ static void reset_locked(void) {
     relist_due = false;
     gen++;
 }
-static void init_slots(void) {
-    static bool done;
-    if (done) return;
-    for (int i = 0; i < XPL_MAX_PEERS; i++) {
-        pthread_mutex_init(&slots[i].wmu, NULL);
-        slots[i].s = XBAD;
-    }
-    done = true;
-}
 static int count_locked(void) {
     int n = 0;
     for (int i = 0; i < XPL_MAX_PEERS; i++) n += slots[i].used;
     return n;
 }
-// The links of these stations, to send to after mu is let go (mu held)
-static int recipients_locked(Slot **out, int except) {
-    int n = 0;
-    for (int i = 1; i < XPL_MAX_PEERS; i++)
-        if (slots[i].used && i != except) out[n++] = &slots[i];
-    return n;
-}
-static void host_gone_locked(const char *how) {  // (player, mu held) everyone leaves, then the session ends
-    XLOG("[xplay] the host's link %s\n", how);
-    for (int i = 0; i < XPL_MAX_PEERS; i++)
-        if (slots[i].used && i != me) {
-            slots[i].used = false;
-            push_event(XPL_EV_LEAVE, i);
+
+// A link's writer: its queue, sent in order, a frame at a time (the waiting send, SEND_TIMEOUT_MS at most); a send that
+// fails ends the link. Owns a reference
+static void *writer_thread(void *arg) {
+    Link *l = arg;
+    for (;;) {
+        pthread_mutex_lock(&l->qmu);
+        while (!l->head && !l->dead && !l->closing) pthread_cond_wait(&l->qcv, &l->qmu);
+        QItem *q = l->dead ? NULL : l->head;
+        if (q) {
+            l->head = q->next;
+            if (!l->head) l->tail = NULL;
+            l->qbytes -= q->len;
         }
-    push_event(XPL_EV_ENDED, -1);
-    st = XPL_FAILED;
-}
-// A link a send ended (stuck, or failed): its player leaves now, not when its reader wakes (a read waiting on a socket
-// that was shut down doesn't wake on every system before its deadline). Once: the reader then finds the slot not its own
-static void slot_dropped(Slot *sl, uint32_t tag) {
-    Slot *to[XPL_MAX_PEERS];
-    int nto = 0, sta = (int)(sl - slots);
-    pthread_mutex_lock(&mu);
-    if (role == 1 && sta > 0 && sl->used && sl->tag == tag) {
-        sl->used = false;
-        nto = recipients_locked(to, sta);
-        push_event(XPL_EV_LEAVE, sta);
-        relist_due = true;
-        XLOG("[xplay] station %d's link is stuck or broken: it left\n", sta);
-    } else if (role == 2 && sta == 0 && sl->tag == tag && st == XPL_UP) {
-        host_gone_locked("is stuck or broken");
+        pthread_mutex_unlock(&l->qmu);
+        if (!q) break;  // (ended, or closing with nothing left)
+        bool ok = send_all(l->s, q->data, q->len);
+        free(q);
+        if (!ok) {
+            link_end(l);
+            pthread_mutex_lock(&mu);
+            link_gone_locked(l, "it can't take what is sent");
+            pthread_mutex_unlock(&mu);
+            break;
+        }
+        __atomic_store_n(&l->sent_ms, now_ms(), __ATOMIC_RELEASE);
     }
-    pthread_mutex_unlock(&mu);
-    uint8_t b = (uint8_t)sta;
-    for (int i = 0; i < nto; i++) slot_send_w(to[i], W_CONTROL, true, L_LEAVE, &b, 1, NULL, 0);
+    shutdown(l->s, 2);  // (its reader wakes where the system wakes a read on that; else at its deadline or the FIN)
+    link_unref(l);
+    return NULL;
+}
+static bool start_writer(Link *l) {
+    link_ref(l);
+    pthread_t th;
+    if (!pthread_create(&th, NULL, writer_thread, l)) {
+        pthread_detach(th);
+        return true;
+    }
+    link_unref(l);
+    return false;
 }
 
-// (host) a player's link: HELLO; WELCOME before anything else reaches it (one player welcomed at a time: everyone knows
-// everyone after); then DATA / PING / BYE until it closes, goes quiet for LINK_DEAD_MS, or the session ends
+// (host) a player's link: HELLO; then, at once and under mu, WELCOME first in its queue, the player in the hub's tables
+// and JOIN in the others' queues (so a LEAVE of it always comes after its JOIN); then DATA / PING / BYE until it closes,
+// goes quiet for LINK_DEAD_MS, ends, or the session ends
 typedef struct { xsock s; uint32_t gen, ip; bool lan; } Attach;
 static void pending_done_locked(const Attach *a) {
     if (!a->lan) {
@@ -840,109 +903,83 @@ static void *guest_thread(void *arg) {
         get_peer(buf + 4, &p);
         p.game = buf[0];
     }
+    Link *l = hello ? link_new(a.s) : NULL;
+    int sta = -1;
     pthread_mutex_lock(&mu);
     pending_done_locked(&a);
-    pthread_mutex_unlock(&mu);
-    int sta = -1;
-    Slot *sl = NULL;
-    uint32_t tag = 0;
-    if (!hello) {
-        XLOG("[xplay] a player's link gave no hello of this version and key (%d, type %u)\n", n, n >= 0 ? type : 0);
-    } else {
-        pthread_mutex_lock(&join_mu);
+    if (l && a.gen == gen && role == 1)
+        for (int i = 1; i < listing.max && i < XPL_MAX_PEERS; i++)
+            if (!slots[i].used) { sta = i; break; }
+    if (l && sta > 0) {
         uint8_t w[2 + XPL_MAX_PEERS * PEER_REC];
         int k = 0;
-        uint32_t welcomed = 0;  // (the stations the WELCOME named)
-        pthread_mutex_lock(&mu);
-        if (a.gen == gen && role == 1)
-            for (int i = 1; i < listing.max && i < XPL_MAX_PEERS; i++)
-                if (!slots[i].used && !slots[i].joining) { sta = i; break; }
-        if (sta > 0) {
-            p.station = (uint8_t)sta;
-            sl = &slots[sta];
-            sl->joining = true;
-            for (int i = 0; i < XPL_MAX_PEERS; i++)
-                if (slots[i].used) put_peer(w + 2 + k++ * PEER_REC, &slots[i].p), welcomed |= 1u << i;
-            put_peer(w + 2 + k++ * PEER_REC, &p);
-            w[0] = (uint8_t)sta, w[1] = (uint8_t)k;
-        }
-        pthread_mutex_unlock(&mu);
-        bool in = false;
-        if (sta <= 0) {
-            frame_send(a.s, L_FULL, NULL, 0, NULL, 0);
-        } else if (wait_io(a.s, W_CONTROL, true) > 0 && frame_send(a.s, L_WELCOME, w, 2 + k * PEER_REC, NULL, 0)) {
-            // now the game, the relays and the keepalive see the player; JOIN to the others; a LEAVE it missed meanwhile
-            Slot *to[XPL_MAX_PEERS];
-            int nto = 0, gone[XPL_MAX_PEERS], ngone = 0;
-            pthread_mutex_lock(&mu);
-            sl->joining = false;
-            if (a.gen == gen && role == 1) {
-                tag = ++next_tag;
-                __atomic_store_n(&sl->tag, tag, __ATOMIC_RELEASE);
-                sl->used = true, sl->p = p;
-                slot_set(sl, a.s);
-                nto = recipients_locked(to, sta);
-                for (int i = 0; i < XPL_MAX_PEERS; i++)
-                    if ((welcomed >> i & 1) && !slots[i].used) gone[ngone++] = i;
-                push_event(XPL_EV_JOIN, sta);
-                relist_due = true;
-                in = true;
-            }
-            pthread_mutex_unlock(&mu);
-            if (in) {
-                uint8_t rec[PEER_REC];
-                put_peer(rec, &p);
-                for (int i = 0; i < nto; i++) slot_send_w(to[i], W_CONTROL, true, L_JOIN, rec, PEER_REC, NULL, 0);
-                for (int i = 0; i < ngone; i++) {
-                    uint8_t b = (uint8_t)gone[i];
-                    slot_send_w(sl, W_CONTROL, true, L_LEAVE, &b, 1, NULL, 0);
-                }
-                XLOG("[xplay] %s (%s, %s) joined as station %d\n", p.name, p.game == XPL_GAME_XX ? "XX" : "GU", p.nick, sta);
-            }
-        } else {
-            pthread_mutex_lock(&mu);
-            sl->joining = false;
-            pthread_mutex_unlock(&mu);
-        }
-        pthread_mutex_unlock(&join_mu);
-        if (!in) sta = -1;
+        p.station = (uint8_t)sta;
+        for (int i = 0; i < XPL_MAX_PEERS; i++)
+            if (slots[i].used) put_peer(w + 2 + k++ * PEER_REC, &slots[i].p);
+        put_peer(w + 2 + k++ * PEER_REC, &p);
+        w[0] = (uint8_t)sta, w[1] = (uint8_t)k;
+        link_put(l, L_WELCOME, w, 2 + k * PEER_REC, NULL, 0);  // (first: nothing else is queued for it yet)
+        l->station = sta;
+        link_ref(l);  // (the slot's)
+        slots[sta].link = l, slots[sta].used = true, slots[sta].p = p;
+        uint8_t rec[PEER_REC];
+        put_peer(rec, &p);
+        for (int i = 1; i < XPL_MAX_PEERS; i++)
+            if (slots[i].used && i != sta) slot_put_locked(i, L_JOIN, rec, PEER_REC, NULL, 0);
+        push_event(XPL_EV_JOIN, sta);
+        relist_due = true;
+    } else if (l) {
+        link_put(l, L_FULL, NULL, 0, NULL, 0);
+        link_close_after(l);
     }
-    if (sta > 0) {
+    pthread_mutex_unlock(&mu);
+    if (!hello) {
+        XLOG("[xplay] a player's link gave no hello of this version and key (%d, type %u)\n", n, n >= 0 ? type : 0);
+        shutdown(a.s, 2);
+        xclose(a.s);
+    } else if (!l) {
+        shutdown(a.s, 2);
+        xclose(a.s);
+    } else if (!start_writer(l)) {
+        pthread_mutex_lock(&mu);
+        link_gone_locked(l, "no thread for it");
+        pthread_mutex_unlock(&mu);
+        link_end(l);
+        link_unref(l);
+    } else if (sta <= 0) {
+        link_unref(l);  // (the writer sends FULL, then ends it)
+    } else {
+        XLOG("[xplay] %s (%s, %s) joined as station %d\n", p.name, p.game == XPL_GAME_XX ? "XX" : "GU", p.nick, sta);
         set_timeout(a.s, LINK_DEAD_MS);
+        const char *why = "it closed or went quiet";
         for (;;) {
             n = frame_recv(a.s, &type, buf, MAX_FRAME);
-            if (n < 0 || type == L_BYE) break;
+            if (n < 0 || type == L_BYE) {
+                if (n >= 0) why = "it left";
+                break;
+            }
             if (type != L_DATA || n < 4) continue;  // (PING: only that the link lives)
+            if (n > 4 + XPL_MAX_DATA) {  // (no batch of the engine's is bigger: a link that sends one ends)
+                why = "it sent a batch too big";
+                break;
+            }
             int dst = buf[1];
             pthread_mutex_lock(&mu);
-            bool live = a.gen == gen && sl->used && sl->tag == tag;
+            bool live = slots[sta].link == l;
             if (live && dst == 0) push_rx(sta, buf + 4, (uint32_t)n - 4);
-            Slot *d = live && dst > 0 && dst < XPL_MAX_PEERS && dst != sta && slots[dst].used ? &slots[dst] : NULL;
+            if (live && dst > 0 && dst < XPL_MAX_PEERS && dst != sta && slots[dst].used) {
+                buf[0] = (uint8_t)sta;
+                slot_put_locked(dst, L_DATA, buf, (uint32_t)n, NULL, 0);
+            }
             pthread_mutex_unlock(&mu);
             if (!live) break;
-            if (d) {  // (a player whose buffer is full doesn't hold the others: the batch is dropped)
-                buf[0] = (uint8_t)sta;
-                slot_send_w(d, W_RELAY, false, L_DATA, buf, (uint32_t)n, NULL, 0);
-            }
         }
-        if (n < 0) XLOG("[xplay] station %d's link closed or went quiet\n", sta);
-        Slot *to[XPL_MAX_PEERS];
-        int nto = 0;
         pthread_mutex_lock(&mu);
-        if (a.gen == gen && sl->used && sl->tag == tag) {
-            sl->used = false;
-            nto = recipients_locked(to, sta);
-            push_event(XPL_EV_LEAVE, sta);
-            relist_due = true;
-            XLOG("[xplay] station %d left\n", sta);
-        }
-        slot_release(sl, a.s);
+        link_gone_locked(l, why);
         pthread_mutex_unlock(&mu);
-        uint8_t b = (uint8_t)sta;
-        for (int i = 0; i < nto; i++) slot_send_w(to[i], W_CONTROL, true, L_LEAVE, &b, 1, NULL, 0);
+        link_end(l);
+        link_unref(l);  // (the reader's)
     }
-    shutdown(a.s, 2);
-    xclose(a.s);
     pthread_mutex_lock(&mu);
     links_live--;
     pthread_mutex_unlock(&mu);
@@ -1235,14 +1272,12 @@ static bool lan_open_locked(void) {
     return true;
 }
 
-// The session's keepalive: a PING on each link that sent nothing for LINK_PING_MS (the other end's read deadline is
-// LINK_DEAD_MS), until the session ends; dropped if that link has no room right now (no lock is waited for)
+// The session's keepalive: a PING into each link whose queue is empty and that sent nothing for LINK_PING_MS (the other
+// end's read deadline is LINK_DEAD_MS), until the session ends
 static void *keepalive_thread(void *arg) {
     uint32_t g = (uint32_t)(uintptr_t)arg;
     for (;;) {
         sleep_ms(1000);
-        Slot *due[XPL_MAX_PEERS];
-        int n = 0;
         pthread_mutex_lock(&mu);
         if (g != gen) {
             pthread_mutex_unlock(&mu);
@@ -1250,13 +1285,14 @@ static void *keepalive_thread(void *arg) {
         }
         uint64_t t = now_ms();
         for (int i = 0; i < XPL_MAX_PEERS; i++) {
-            Slot *sl = &slots[i];
-            bool mine = role == 1 ? i > 0 && sl->used : i == 0;
-            if (mine && slot_sock(sl) != XBAD && t - __atomic_load_n(&sl->sent_ms, __ATOMIC_ACQUIRE) >= LINK_PING_MS)
-                due[n++] = sl;
+            Link *l = slots[i].link;
+            if (!l) continue;
+            pthread_mutex_lock(&l->qmu);
+            bool idle = !l->head && t - __atomic_load_n(&l->sent_ms, __ATOMIC_ACQUIRE) >= LINK_PING_MS;
+            pthread_mutex_unlock(&l->qmu);
+            if (idle) slot_put_locked(i, L_PING, NULL, 0, NULL, 0);
         }
         pthread_mutex_unlock(&mu);
-        for (int i = 0; i < n; i++) slot_send_w(due[i], W_RELAY, false, L_PING, NULL, 0, NULL, 0);
     }
     return NULL;
 }
@@ -1328,13 +1364,19 @@ static void *join_thread(void *arg) {
         n = frame_recv(s, &type, buf, MAX_FRAME);
         if (n >= 0 && (type == L_WELCOME || type == L_FULL)) break;
     }
-    pthread_mutex_lock(&mu);
     // (the stations are the host's word: mine one of the players', the others' within the tables)
     bool welcome = n >= 2 && type == L_WELCOME && buf[0] >= 1 && buf[0] < XPL_MAX_PEERS && buf[1] <= XPL_MAX_PEERS;
-    if (g != gen || !welcome) {
+    Link *l = welcome ? link_new(s) : NULL;
+    pthread_mutex_lock(&mu);
+    if (g != gen || !l || !start_writer(l)) {
         if (g == gen) st = XPL_FAILED;
         pthread_mutex_unlock(&mu);
-        xclose(s);
+        if (l) {
+            link_end(l);
+            link_unref(l);
+        } else {
+            xclose(s);
+        }
         XLOG("[xplay] the host did not welcome us (%d, type %u%s)\n", n, n >= 0 ? type : 0,
              n >= 0 && type == L_FULL ? ": the hub is full" : "");
         return NULL;
@@ -1351,18 +1393,23 @@ static void *join_thread(void *arg) {
         if (p.station != me) push_event(XPL_EV_JOIN, p.station);
     }
     slots[me].used = true;
-    __atomic_store_n(&slots[0].tag, ++next_tag, __ATOMIC_RELEASE);
-    slot_set(&slots[0], s);  // (the host's link: all data goes through it)
+    l->station = 0;
+    link_ref(l);  // (the slot's: the host's link, all data goes through it)
+    slots[0].link = l;
     st = XPL_UP;
     pthread_mutex_unlock(&mu);
     XLOG("[xplay] joined hub %llx as station %d (%d in it)%s\n", (unsigned long long)hub, me, k,
          lan ? ", on the local network" : "");
     set_timeout(s, LINK_DEAD_MS);
+    const char *why = "closed or went quiet";
     for (;;) {
         n = frame_recv(s, &type, buf, MAX_FRAME);
-        if (n < 0 || type == L_BYE) break;
+        if (n < 0 || type == L_BYE) {
+            if (n >= 0) why = "closed";
+            break;
+        }
         pthread_mutex_lock(&mu);
-        if (g != gen) {
+        if (slots[0].link != l) {
             pthread_mutex_unlock(&mu);
             break;
         }
@@ -1383,16 +1430,14 @@ static void *join_thread(void *arg) {
         pthread_mutex_unlock(&mu);
     }
     pthread_mutex_lock(&mu);
-    if (g == gen && st == XPL_UP) host_gone_locked(n < 0 ? "closed or went quiet" : "closed");  // (once: a send may have)
-    slot_release(&slots[0], s);
+    link_gone_locked(l, why);  // (the host is gone: everyone leaves, then the session ends; once)
     pthread_mutex_unlock(&mu);
-    shutdown(s, 2);
-    xclose(s);
+    link_end(l);
+    link_unref(l);  // (the reader's)
     return NULL;
 }
 
 bool xpl_host(const XplListing *l, const XplPeer *mine) {
-    init_slots();
     pthread_mutex_lock(&mu);
     reset_locked();
     listing = *l;
@@ -1421,7 +1466,6 @@ bool xpl_host(const XplListing *l, const XplPeer *mine) {
     return ok;
 }
 bool xpl_join(uint64_t hub, const XplPeer *mine) {
-    init_slots();
     pthread_mutex_lock(&mu);
     reset_locked();
     self = *mine;
@@ -1454,19 +1498,11 @@ void xpl_update(const XplListing *l) {
     pthread_mutex_unlock(&mu);
 }
 void xpl_leave(void) {
-    init_slots();
-    // BYE on each link that has room now, without waiting for anything (a stuck link is shut down next all the same,
-    // and its other end sees it close)
-    Slot *bye[XPL_MAX_PEERS];
-    int n = 0;
+    // BYE into each link's queue; the session ends at once, each writer sends what is queued and then ends its link
     pthread_mutex_lock(&mu);
     bool was = role != 0;
-    if (role)
-        for (int i = 0; i < XPL_MAX_PEERS; i++)
-            if (slot_sock(&slots[i]) != XBAD) bye[n++] = &slots[i];
-    pthread_mutex_unlock(&mu);
-    for (int i = 0; i < n; i++) slot_send_w(bye[i], W_RELAY, false, L_BYE, NULL, 0, NULL, 0);
-    pthread_mutex_lock(&mu);
+    for (int i = 0; i < XPL_MAX_PEERS; i++)
+        if (slots[i].link) link_put(slots[i].link, L_BYE, NULL, 0, NULL, 0);
     reset_locked();
     ev_r = ev_w = rx_r = rx_w = 0;
     st = XPL_OFF;
@@ -1499,17 +1535,23 @@ bool xpl_event(int *kind, int *station) {
     pthread_mutex_unlock(&mu);
     return ok;
 }
+// (the game's thread: only into the link's queue, never waiting)
 bool xpl_send(int to, const void *data, uint32_t len) {
     if (len > XPL_MAX_DATA || to < 0 || to >= XPL_MAX_PEERS) return false;
     uint8_t h[4] = {0, (uint8_t)to, 0, 0};
     pthread_mutex_lock(&mu);
     h[0] = (uint8_t)me;
-    Slot *sl = NULL;
-    if (role == 1 && to != 0 && slots[to].used) sl = &slots[to];
-    else if (role == 2 && st == XPL_UP) sl = &slots[0];
+    int sta = role == 1 && to != 0 && slots[to].used ? to : role == 2 && st == XPL_UP ? 0 : -1;
+    Link *l = sta >= 0 ? slots[sta].link : NULL;
+    int r = l ? link_put(l, L_DATA, h, 4, data, len) : Q_GONE;
+    if (r == Q_FULL) {  // (the peer stopped reading: its link ends, the others are told)
+        link_ref(l);
+        link_gone_locked(l, "too far behind");
+        link_unref(l);
+    }
+    bool ok = r == Q_OK;
     pthread_mutex_unlock(&mu);
-    // (the lock and the room within GAME_SEND_WAIT_MS all told: a link stuck longer ends, the game goes on)
-    return sl && slot_send_w(sl, GAME_SEND_WAIT_MS, true, L_DATA, h, 4, data, len);
+    return ok;
 }
 int xpl_recv(int *from, void *buf, uint32_t cap) {
     pthread_mutex_lock(&mu);
