@@ -28,7 +28,7 @@
 // console's hunter (+0x13cc bit 0, the game's own test); what goes on the network is the game's own, as always.
 // `[flex]` in the log for each flex ended.
 //
-// [Comforts] SharpenCancel (1.0.3, "B cancels sharpening"; MH4U's, MH3U's and MHXX's ports have the same option and name,
+// [Comforts] SharpenCancel (1.0.2.6, "B cancels sharpening"; MH4U's, MH3U's and MHXX's ports have the same option and name,
 // off): the whetstone's sharpening is the common action 0001:090 (0x4cbfcc's table sends it to 0x4d6634): its first update
 // (phase 0) starts the motion and sets phase 1, whose updates play it out and, when the motion is over (0xb50bcc on the
 // motion, hunter +0x4b0), end it as the flex ends, 0x4b6e94(hunter, rest mode, 4, 0; [sp] 0). With the option on, B

@@ -187,7 +187,7 @@ typedef struct {
     // Crossplay with emulators (runtime/net/net.h, xroom.c, ryuldn.c; the menu's Multiplayer page). Each one's default is
     // zero, so none needs a value in CONFIG_DEFAULT_VALUES (kept last for that)
     int crossplay;            // [Multiplayer] Crossplay: XPLAY_* (net.h): 0 Off, the port's own hubs
-    int play_with_mhxx;       // [Multiplayer] PlayWithMHXX (1.0.3): with Crossplay Off, this app's hubs are crossplay hubs
+    int play_with_mhxx;       // [Multiplayer] PlayWithMHXX (1.0.2.6): with Crossplay Off, this app's hubs are crossplay hubs
                               // with the MHXX port's players (runtime/net/xpia.c, on the hub server's link 0x3800)
     char xroom[256];          // [Multiplayer] Room: a yuzu-family room (Eden, Citron, Sudachi...): host[:port] (24872)
     char xroom_password[64];  // [Multiplayer] RoomPassword: the room's, if it has one
@@ -258,7 +258,7 @@ typedef struct {
     int hud_shrink;           // [Display] HUDSize (1.0.2, the owner's): the HUD's size, 100 - this percent (0: 100 %, the
                               // default, nothing in CONFIG_DEFAULT_VALUES; 40 at most: 60 %; live): every part of the hunt's
                               // HUD toward its corner, times its own size (runtime/hud_parts.h hud_global)
-    // The comforts of the MT ports (MH4U, MH3U, MHXX for Android; 1.0.3, the owner's: the four ports alike), each off by
+    // The comforts of the MT ports (MH4U, MH3U, MHXX for Android; 1.0.2.6, the owner's: the four ports alike), each off by
     // default (0: nothing in CONFIG_DEFAULT_VALUES) but the end of the wait, ZL+ZR (0) held for 1 s (its designator there).
     // Their Hold A to gather is the game's own here (runtime/hle/flexcancel.c): no option
     int sharpen_cancel;       // [Comforts] SharpenCancel: B ends the sharpening, and rolls (runtime/hle/flexcancel.c)
@@ -289,7 +289,7 @@ void config_combo_text(uint32_t mask, char *out, size_t size);  // and back
 // LDN_SERVERS: the menu's short list, the default first ("Custom..." types any other, Off is none).
 #define LDN_DEFAULT_SERVER "hunterhubid-gu-hub.duckdns.org"
 #define LDN_SERVERS {LDN_DEFAULT_SERVER}
-// (1.0.3) The hub server crossplay hubs use (Play with MHXX players, the hub server's link 0x3800: net/xpia.c) while ini
+// (1.0.2.6) The hub server crossplay hubs use (Play with MHXX players, the hub server's link 0x3800: net/xpia.c) while ini
 // Server is empty: the default above lists MHGU's own hubs only and answers "another version" to every other link
 // (checked 2026-12-05), so crossplay goes to this community server, run by players (not by this project), which runs
 // server/ as it is and lists every game's hubs, each apart; the MHXX app's default hub server. A Server typed (or Off)

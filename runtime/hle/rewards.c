@@ -26,7 +26,7 @@
 // and can take it, sell it or try it, as the game lets them. Nothing else is touched: Take Items, the sale and the
 // other screens of uUIResult (its state 6, whose own list also goes through 0x58a2dc from 0x5859fc) are the game's.
 //
-// [Comforts] RewardsNoTimeLimit (1.0.3, "No time limit on rewards"; MH4U's, MH3U's and MHXX's ports have the same option
+// [Comforts] RewardsNoTimeLimit (1.0.2.6, "No time limit on rewards"; MH4U's, MH3U's and MHXX's ports have the same option
 // and name, off): uUIResult's update (0x584848) first takes the frame's time off its countdown (+0x154, f32 seconds,
 // never below 0; the state change, 0x13, sets it to 180 for the states below 7, else 120: 0x584a8c), then runs its state
 // (+0x3c, 1 to 19). The states that end when it reaches 0 are the reward lists (2 to 5, 0x588ee8, and 6, 0x5850b0) and the

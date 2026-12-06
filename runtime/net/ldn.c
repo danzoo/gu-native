@@ -220,7 +220,7 @@ int ldn_crossplay(void) {
     const XBackend *b = X_be ? X_be : xplay_backend();
     return b == &g_xroom ? XPLAY_ROOMS : b == &g_ryuldn ? XPLAY_RYUJINX : XPLAY_OFF;
 }
-// (1.0.3: and with the MHXX port's players, xpia.c: their game has none of the port's additions either)
+// (1.0.2.6: and with the MHXX port's players, xpia.c: their game has none of the port's additions either)
 bool ldn_crossplay_vanilla(void) { return ldn_crossplay() != XPLAY_OFF || xpia_on(); }
 
 // Scan results: where each found network's host is (hub: on the hub server at addr, 0: the host's own address).
@@ -1319,7 +1319,7 @@ static void station_leave(void) {  // (caller: not holding L.mu)
 #include <net/if.h>
 #include <pthread.h>
 // Android's Wi-Fi drops broadcasts to save battery unless an app asks otherwise: on while the local play service is up
-// (GameActivity.lanSearch), and (1.0.3) while Play with MHXX players is on (xplink.c's LAN hubs: ldn_lan_wifi_xplay)
+// (GameActivity.lanSearch), and (1.0.2.6) while Play with MHXX players is on (xplink.c's LAN hubs: ldn_lan_wifi_xplay)
 static bool lw_ldn, lw_xplay;
 static pthread_mutex_t lw_mu = PTHREAD_MUTEX_INITIALIZER;  // (the two are set from different threads: the lock in order)
 static void lan_wifi_set(bool on) {

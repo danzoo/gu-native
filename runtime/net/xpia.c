@@ -1,4 +1,4 @@
-// Crossplay (docs/research/crossplay.md): [Multiplayer] PlayWithMHXX = On (1.0.3; with Crossplay Off), or MHGU_XPLAY=1
+// Crossplay (docs/research/crossplay.md): [Multiplayer] PlayWithMHXX = On (1.0.2.6; with Crossplay Off), or MHGU_XPLAY=1
 // for tests, makes the game's local hubs crossplay hubs: on the hub server of [Multiplayer] Server (config.h
 // XPLAY_DEFAULT_SERVER when it is empty; no key; MHGU_XPLAY_SERVER and MHGU_XPLAY_KEY instead, tests) and on the local
 // network (Server Off: only there): the engine's P2P-library wrapper (the object at *(*0x1b1eee8)+0x2c, a command queue
@@ -155,7 +155,7 @@ static void station_join(Cpu *c, uint32_t w, const XplPeer *p) {
     ST64(w + W_TIME, t);
     queue_event(c, w, st, 0);
     xlog("[xplay] station %d: %s joined (%s)\n", st, p->name, p->game == XPL_GAME_XX ? "MHXX" : "MHGU");
-    if (p->game == XPL_GAME_XX) {  // (1.0.3: who of the hub plays MHXX, over the game)
+    if (p->game == XPL_GAME_XX) {  // (1.0.2.6: who of the hub plays MHXX, over the game)
         bool es = config_language() == 1;
         char text[160];
         if (strcmp(p->name, "Hunter"))  // (the MHXX port names its players only when they host: "Hunter" otherwise)
@@ -202,7 +202,7 @@ static void me_peer(uint32_t w, XplPeer *p, bool host) {
     snprintf(p->nick, sizeof p->nick, "%s", p->name);
 }
 
-// (1.0.3) The hub server: the setting's as it is now ([Multiplayer] Server: when it is empty, crossplay's own default,
+// (1.0.2.6) The hub server: the setting's as it is now ([Multiplayer] Server: when it is empty, crossplay's own default,
 // config.h XPLAY_DEFAULT_SERVER, as the port's default server doesn't take the crossplay link; Off: none, the hubs on
 // the local network only, xplink.c's LAN direct mode, which works beside a server too), unless the tests' environment
 // gave one (env_server). No matchmaking key: the MHXX port has none to type, so crossplay hubs are all in one list
@@ -216,7 +216,7 @@ static void live_server(void) {
     else if (!ldn_server_name(srv, name, sizeof name)) snprintf(name, sizeof name, "off");  // (Off: the local network only)
     xpl_config(name, getenv("MHGU_XPLAY_KEY"), NULL);
 }
-// (1.0.3) No hub server is asked until the notice about playing online is closed, as for the port's own hubs (ldn.c
+// (1.0.2.6) No hub server is asked until the notice about playing online is closed, as for the port's own hubs (ldn.c
 // online_ok): until then a hub or a search stays on the local network, which doesn't reach the internet, and the notice
 // is asked for (settings_panel_online_ok shows it once)
 static void online_or_lan(void) {
@@ -227,7 +227,7 @@ static void online_or_lan(void) {
     xpl_config("off", getenv("MHGU_XPLAY_KEY"), NULL);
 }
 
-// (1.0.3) A hub server that answers but doesn't take the crossplay link (its ERROR "version": an older server that
+// (1.0.2.6) A hub server that answers but doesn't take the crossplay link (its ERROR "version": an older server that
 // only lists MHGU's own hubs) is told apart from one that doesn't answer: a notice says so, and the menu's row too
 // (only of the port's default community server, LDN_DEFAULT_SERVER, is it known that it lists MHGU's hubs alone: that
 // one only when typed as Server, crossplay's default being XPLAY_DEFAULT_SERVER; of another one, what it answered)
@@ -258,7 +258,7 @@ static void server_refusal(void) {
     if (xpl_server_error() >= 0) refused = now;  // (no answer: as it was)
 }
 
-// (1.0.3, Android) The Wi-Fi's multicast lock only while a hub is open on the local network (it must hear the searches'
+// (1.0.2.6, Android) The Wi-Fi's multicast lock only while a hub is open on the local network (it must hear the searches'
 // broadcasts) or a search runs (xplink.c xpl_lan_wanted), as the port's own LAN search does: not in menus or alone
 static int lock_held = -1;
 static void lan_lock_set(bool on) {

@@ -966,7 +966,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(face_buttons);
     SAME(ldn_port);
     SAME(sync_small_monsters);
-    SAME(play_with_mhxx);  // (1.0.3: Multiplayer, Play with MHXX players)
+    SAME(play_with_mhxx);  // (1.0.2.6: Multiplayer, Play with MHXX players)
     SAME(bonus_content);
     SAME(flex_cancel);  // (Gameplay > Comforts)
     SAME(sharpen_cancel);
@@ -1834,7 +1834,7 @@ void reset_crossplay() {  // (Play online with: its own entry, on Multiplayer)
 }
 MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay, []() { return s.draft.crossplay != 0; });
 MENU_ENTRY("multiplayer", 3, crossplay_choice_row, []() { s.draft.crossplay = config_defaults().crossplay; });
-// (1.0.3) Play with MHXX players: with Play online with on this app's hubs, the hubs are crossplay hubs with the MHXX
+// (1.0.2.6) Play with MHXX players: with Play online with on this app's hubs, the hubs are crossplay hubs with the MHXX
 // port's players (runtime/net/xpia.c, the hub server's link 0x3800); the port's additions their game lacks go off
 bool mhxx_on() { return s.draft.play_with_mhxx && s.draft.crossplay == XPLAY_OFF; }
 void mhxx_off_note(std::vector<Row> &r) {
@@ -1915,7 +1915,7 @@ void hub_check(std::vector<Row> &rows) {
         online_then(server, []() { ldn_hub_check(s.draft.ldn_server, s.draft.ldn_key); });
     };
     rows.push_back(std::move(r));
-    // (1.0.3) It answered "another version" (errVersion): a server that doesn't take this port's link protocol (another
+    // (1.0.2.6) It answered "another version" (errVersion): a server that doesn't take this port's link protocol (another
     // port's, or one that only lists other games' hubs) - not one that is down, so trying again changes nothing
     if (status == HUB_VERSION)
         note(rows, "server.check.why",
@@ -2683,7 +2683,7 @@ MENU_ENTRY("graphics", 55, effects_row, reset_effects);
 MENU_ENTRY("graphics/advanced", 50, cache_clear_row);
 // S43, Alfonso's idea: "Send to the Item Box" on the quest's rewards sends every reward at once (runtime/hle/rewards.c;
 // MH4U for Android has the same option, name and texts). Off: one reward an A, as the game does.
-// 1.0.3, the MT ports' (MH4U's, MH3U's and MHXX's for Android: the same rows, names and texts): End the wait (held) and
+// 1.0.2.6, the MT ports' (MH4U's, MH3U's and MHXX's for Android: the same rows, names and texts): End the wait (held) and
 // Hold for, the buttons held together to end the wait before the return (runtime/hle/questend.c). On by default with ZL+ZR
 // for 1 s, as there.
 void rewards_rows(std::vector<Row> &r) {
@@ -2789,7 +2789,7 @@ void flex_row(std::vector<Row> &r) {
 }
 void reset_flex() { s.draft.flex_cancel = config_defaults().flex_cancel; }
 MENU_ENTRY("gameplay/comforts", 20, flex_row, reset_flex);
-// 1.0.3, the MT ports' comforts (MH4U's, MH3U's and MHXX's for Android: the same rows, names and order on this page; the
+// 1.0.2.6, the MT ports' comforts (MH4U's, MH3U's and MHXX's for Android: the same rows, names and order on this page; the
 // owner: the four ports alike), each off by default: B cancels sharpening (runtime/hle/flexcancel.c) and No time limit on
 // rewards (runtime/hle/rewards.c). Their Hold A to gather is the game's own here: no row (runtime/hle/flexcancel.c)
 void sharpen_row(std::vector<Row> &r) {

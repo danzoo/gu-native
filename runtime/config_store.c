@@ -43,7 +43,7 @@ static SDL_AtomicInt live_flex_cancel;  // [Comforts] FlexCancel (runtime/hle/fl
 static SDL_AtomicInt live_fsr1_sharp;   // [Display] FSR1Sharpness (a float's bits)
 float config_live_fsr1_sharpness(void) { return get_float(&live_fsr1_sharp); }
 int config_live_flex_cancel(void) { return SDL_GetAtomicInt(&live_flex_cancel); }
-// The MT ports' comforts (1.0.3): [Comforts] SharpenCancel (runtime/hle/flexcancel.h), RewardsNoTimeLimit
+// The MT ports' comforts (1.0.2.6): [Comforts] SharpenCancel (runtime/hle/flexcancel.h), RewardsNoTimeLimit
 // (runtime/hle/rewards.c), EndWait and EndWaitHold (a float's bits; runtime/hle/questend.c)
 static SDL_AtomicInt live_sharpen_cancel, live_rewards_no_limit, live_end_wait, live_end_wait_hold;
 int config_live_sharpen_cancel(void) { return SDL_GetAtomicInt(&live_sharpen_cancel); }

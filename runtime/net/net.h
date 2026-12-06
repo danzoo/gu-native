@@ -62,10 +62,10 @@ void xtrace_init(void);
 // xpia.c (crossplay, MHGU_XPLAY=1): local hubs through the hub server's crossplay link (xplink.c)
 void xpia_init(void);
 bool xpia_on(void);
-bool xpia_server_refused(void);  // (1.0.3) the hub server answered that it doesn't take the crossplay link
-bool xpia_server_refused_default(void);  // (1.0.3) ... and it was the default community server (it lists MHGU's alone)
-bool xpia_mhxx_in_hub(void);  // (1.0.3) a crossplay hub now, with a player of the MHXX port in it
-void ldn_lan_wifi_xplay(bool on);  // (1.0.3, ldn.c) Android: the Wi-Fi's broadcasts kept on for the LAN's crossplay hubs
+bool xpia_server_refused(void);  // (1.0.2.6) the hub server answered that it doesn't take the crossplay link
+bool xpia_server_refused_default(void);  // (1.0.2.6) ... and it was the default community server (it lists MHGU's alone)
+bool xpia_mhxx_in_hub(void);  // (1.0.2.6) a crossplay hub now, with a player of the MHXX port in it
+void ldn_lan_wifi_xplay(bool on);  // (1.0.2.6, ldn.c) Android: the Wi-Fi's broadcasts kept on for the LAN's crossplay hubs
 
 // vsock.c
 void vsock_deliver(const VPacket *p, const void *data, uint32_t len);  // from the network to the local sockets

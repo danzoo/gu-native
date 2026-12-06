@@ -1,4 +1,4 @@
-// [Comforts] EndWait, EndWaitHold (1.0.3, "End the wait (held)"; MH4U's, MH3U's and MHXX's ports have the same option and
+// [Comforts] EndWait, EndWaitHold (1.0.2.6, "End the wait (held)"; MH4U's, MH3U's and MHXX's ports have the same option and
 // name, ZL+ZR held 1 s by default): after a quest, the wait before the return (the carving time) ends at once when those
 // buttons are held together that long, as running out of it does. Online it ends once every hunter of the quest with the
 // port has asked for it.
@@ -110,7 +110,7 @@ static uint32_t quest_no(void) {
 // many of the others heard have asked, of how many
 static bool agreed(uint64_t now, int me, uint32_t quest, int *asked, int *of) {
     *asked = *of = 0;
-    if (!ldn_net_up() && !xpia_on()) return true;  // (1.0.3: a crossplay hub isn't the local play service's)
+    if (!ldn_net_up() && !xpia_on()) return true;  // (1.0.2.6: a crossplay hub isn't the local play service's)
     int n = hunters();
     if (ldn_crossplay_vanilla()) return n <= 1;
     if (n > 1 && now - E.began < PEERS_NS) return false;
@@ -202,7 +202,7 @@ static void end_update(Cpu *c) {
             E.told = asked;
         } else if (!of && E.told != -2 && (ldn_net_up() || xpia_on()) && ldn_crossplay_vanilla()) {  // (emulators in the quest)
             bool es = config_language() == 1;
-            if (xpia_mhxx_in_hub())  // (1.0.3: the MHXX port's players, Play with MHXX players)
+            if (xpia_mhxx_in_hub())  // (1.0.2.6: the MHXX port's players, Play with MHXX players)
                 overlay_notice(es ? "Terminar la espera" : "End the wait",
                                es ? "Con jugadores de MHXX en la misión, la espera termina como en el juego."
                                   : "With MHXX players in the quest, the wait ends as the game ends it.");
