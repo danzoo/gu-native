@@ -1849,14 +1849,19 @@ void play_with_mhxx_row(std::vector<Row> &r) {
     r.back().title = xl("Play with MHXX players", "Jugar con jugadores de MHXX");
     r.back().help = xl("On: the hubs you create and search go through the crossplay link of the hub server below, with "
                        "the players of the MHXX port (Monster Hunter XX 1.4, phones and PCs) and of this app who have it "
-                       "on. Players who have it off don't see these hubs, and you don't see theirs. The matchmaking key "
+                       "on. With Hub server as it comes they go through " XPLAY_DEFAULT_SERVER ", another community "
+                       "server run by players, as the default lists MHGU's own hubs only (the MHXX app's default is the "
+                       "same). Players who have it off don't see these hubs, and you don't see theirs. The matchmaking key "
                        "isn't used for them (MHXX has none). While it is on the game plays as the original: Sync small "
                        "monsters, the monster HP settings and Village quests in the Hub are off. On the same Wi-Fi the hubs "
                        "also meet with no server; with the server Off, only there. From the next start.",
                        "Activado: las salas que creas y buscas van por el enlace de juego cruzado del servidor de salas de "
                        "abajo, con los jugadores del port de MHXX (Monster Hunter XX 1.4, teléfonos y PC) y de esta app "
-                       "que lo tengan activado. Quienes lo tienen apagado no ven estas salas, ni tú las suyas. La clave de "
-                       "emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el juego funciona como "
+                       "que lo tengan activado. Con Servidor de salas como viene van por " XPLAY_DEFAULT_SERVER ", otro "
+                       "servidor de la comunidad que mantienen jugadores, porque el predeterminado solo lista las salas de "
+                       "MHGU (la app de MHXX trae el mismo). Quienes lo tienen apagado no ven estas salas, ni tú las "
+                       "suyas. La clave de emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el "
+                       "juego funciona como "
                        "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
                        "de la Aldea en la sala quedan apagados. En la misma Wi-Fi las salas también se encuentran sin "
                        "servidor; con el servidor en Ninguno, solo ahí. Desde el próximo inicio.");
@@ -1910,6 +1915,14 @@ void hub_check(std::vector<Row> &rows) {
         online_then(server, []() { ldn_hub_check(s.draft.ldn_server, s.draft.ldn_key); });
     };
     rows.push_back(std::move(r));
+    // (1.0.3) It answered "another version" (errVersion): a server that doesn't take this port's link protocol (another
+    // port's, or one that only lists other games' hubs) - not one that is down, so trying again changes nothing
+    if (status == HUB_VERSION)
+        note(rows, "server.check.why",
+             xl("This hub server answered that it runs another version: it doesn't host this app's hubs (another port's "
+                "server, for one). Choose another server in Hub server.",
+                "Este servidor de salas respondió que usa otra versión: no aloja las salas de esta app (el servidor de "
+                "otro port, por ejemplo). Elige otro servidor en Servidor de salas."));
 }
 // The keybinds' rows (config.h BIND_*): what each is called
 const char *const bind_titles[] = {"Move forward", "Move back", "Move left", "Move right", "Walk", "Camera up",
@@ -5111,8 +5124,8 @@ const PhoneHelp PHONE_HELP[] = {
     {"GyroSensitivity", "How far the aim turns for a turn of the phone or the controller: 1.0x the same angle.",
      "Cuánto gira la mira por cada giro del teléfono o del mando: 1.0x, el mismo ángulo."},
     {"Join", "A host's IP address, to play over a VPN. Empty: searches your network.", "La dirección IP de un anfitrión, para jugar por VPN. Vacío: busca en tu red."},
-    {"Server", "The server that lists hubs over the internet: everyone who uses the same one finds the others' hubs when they search for hubs in the game, with no ports to open. The default, " LDN_DEFAULT_SERVER ", is run by players, not by this project. Custom: type another (a name or IP, and :port if it is not 39510). Off: only your local network. The servers you type and save stay in this list, the last one first (up to 24): the × beside one takes it out (with a controller, the button that saves).",
-     "El servidor que lista las salas por internet: todos los que usan el mismo encuentran las salas de los demás al buscar salas en el juego, sin abrir puertos. El predeterminado, " LDN_DEFAULT_SERVER ", lo mantienen jugadores, no este proyecto. Otro: escribe otro (un nombre o una IP, y :puerto si no es el 39510). Ninguno: solo tu red local. Los servidores que escribes y guardas quedan en esta lista, el último primero (hasta 24): la × a su lado lo quita (con un mando, el botón que guarda)."},
+    {"Server", "The server that lists hubs over the internet: everyone who uses the same one finds the others' hubs when they search for hubs in the game, with no ports to open. The default, " LDN_DEFAULT_SERVER ", is run by players, not by this project; it lists MHGU's hubs only, so with Play with MHXX players on, the crossplay hubs go through " XPLAY_DEFAULT_SERVER " instead, another community server. Custom: type another (a name or IP, and :port if it is not 39510): crossplay uses it too. Off: only your local network. The servers you type and save stay in this list, the last one first (up to 24): the × beside one takes it out (with a controller, the button that saves).",
+     "El servidor que lista las salas por internet: todos los que usan el mismo encuentran las salas de los demás al buscar salas en el juego, sin abrir puertos. El predeterminado, " LDN_DEFAULT_SERVER ", lo mantienen jugadores, no este proyecto; solo lista las salas de MHGU, así que con Jugar con jugadores de MHXX activado las salas de juego cruzado van en cambio por " XPLAY_DEFAULT_SERVER ", otro servidor de la comunidad. Otro: escribe otro (un nombre o una IP, y :puerto si no es el 39510): el juego cruzado también lo usa. Ninguno: solo tu red local. Los servidores que escribes y guardas quedan en esta lista, el último primero (hasta 24): la × a su lado lo quita (con un mando, el botón que guarda)."},
     {"Key", "On the hub server, only players with the same key see each other's hubs: agree on one with your friends. Public: no key, the public hubs. The keys you type and save stay in this list, the last one first (up to 24): the × beside one takes it out (with a controller, the button that saves).",
      "En el servidor de hubs, solo los jugadores con la misma clave ven los hubs de los demás: acuerden una con tus amigos. Pública: sin clave, los hubs públicos. Las claves que escribes y guardas quedan en esta lista, la última primero (hasta 24): la × a su lado la quita (con un mando, el botón que guarda)."},
     {"1Player", "The health of large monsters in Hub quests, by number of hunters. When you join a hub, the host's values are used.",

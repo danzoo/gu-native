@@ -858,7 +858,7 @@ static void hub_report(int what, const char *srv, int state, int ms, int hubs) {
     case HUB_UNREACHABLE: title = UI_TEXT("Can't reach the hub server %s"); break;
     case HUB_LOST: title = UI_TEXT("Lost the connection to the hub server %s"); break;
     case HUB_BUSY: title = UI_TEXT("The hub server %s is busy"); break;
-    case HUB_VERSION: title = UI_TEXT("The hub server %s runs another version"); break;
+    case HUB_VERSION: title = UI_TEXT("The hub server %s doesn't host this app's hubs (another version)"); break;
     case HUB_REFUSED: title = UI_TEXT("The hub server %s refused the request"); break;
     default: title = UI_TEXT("The hub server %s did not answer"); break;
     }

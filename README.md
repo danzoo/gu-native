@@ -549,10 +549,13 @@ PCs) in the same hubs:
 1. Under the gear, **Multiplayer**: **Play online with** on **This app's hubs** (as the app comes) and **Play with MHXX
    players** on. Save and start the game again. The MHXX players turn on **Play with MHGU players** in their
    **Multiplayer** and start again too.
-2. On the same Wi-Fi the hubs meet with no hub server. Over the internet everyone needs the same **Hub server**, and it must
-   host crossplay hubs: the one the app comes with (a community server) only lists MHGU's for now, and a notice says so;
-   choose one that hosts them in **Hub server**. With **Hub server** on **Off: only your local network**, the hubs stay
-   on the same Wi-Fi. The **Matchmaking key** isn't used for these hubs: MHXX has none.
+2. On the same Wi-Fi the hubs meet with no hub server. Over the internet everyone needs the same hub server, and it must
+   host crossplay hubs. The app's default hub server only lists MHGU's own hubs, so while **Hub server** is left as it
+   comes, crossplay hubs go through `meoli.viewdns.net` instead, another community server run by players (not this
+   project), which is the MHXX app's default too: nothing to set. A server you type in **Hub server** (**Custom...**) is
+   used for crossplay too, and must be the same on both games; if it doesn't host crossplay hubs, a notice says so. With
+   **Hub server** on **Off: only your local network**, the hubs stay on the same Wi-Fi. The **Matchmaking key** isn't
+   used for these hubs: MHXX has none.
 3. Play as in [Play online, step by step](#play-online-step-by-step): one player creates the hub, the others search for it
    and join it. The host can be on either game. A notice says when an MHXX player joins.
 4. Quests: the host posts one at the counter, the others join it at the **Quest Board** and choose **Ready** at the

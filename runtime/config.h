@@ -289,6 +289,12 @@ void config_combo_text(uint32_t mask, char *out, size_t size);  // and back
 // LDN_SERVERS: the menu's short list, the default first ("Custom..." types any other, Off is none).
 #define LDN_DEFAULT_SERVER "hunterhubid-gu-hub.duckdns.org"
 #define LDN_SERVERS {LDN_DEFAULT_SERVER}
+// (1.0.3) The hub server crossplay hubs use (Play with MHXX players, the hub server's link 0x3800: net/xpia.c) while ini
+// Server is empty: the default above lists MHGU's own hubs only and answers "another version" to every other link
+// (checked 2026-12-05), so crossplay goes to this community server, run by players (not by this project), which runs
+// server/ as it is and lists every game's hubs, each apart; the MHXX app's default hub server. A Server typed (or Off)
+// is crossplay's too, as before.
+#define XPLAY_DEFAULT_SERVER "meoli.viewdns.net"
 #define RENDER_SCALE_MIN 10  // [Display] RenderScale's least: any percent from it to 100 (the menu's 3D resolution; config.c
                              // keeps the 3D picture 320x180 at least)
 #define RENDER_SCALE_MAX 200  // ...and its most (1.0.2, S11): above 100 the 3D picture, its HUD in it, is drawn bigger than
