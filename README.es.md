@@ -563,11 +563,14 @@ teléfonos y PC) en las mismas salas:
 1. En el engranaje, **Multijugador**: **Jugar en línea con** en **Las salas de esta app** (como viene) y **Jugar con
    jugadores de MHXX** activado. Guarda y vuelve a iniciar el juego. Los jugadores de MHXX activan **Jugar con jugadores de
    MHGU** en su **Multijugador** y también vuelven a iniciar.
-2. En la misma Wi-Fi las salas se encuentran sin servidor de salas. Por internet todos necesitan el mismo **Servidor de
-   salas**, y tiene que alojar salas de juego cruzado: el que trae la app (un servidor de la comunidad) por ahora solo
-   lista las de MHGU, y un aviso lo dice; elige en **Servidor de salas** uno que las aloje. Con **Servidor de salas** en
-   **Ninguno: solo tu red local**, las salas quedan en la misma Wi-Fi. La **Clave de emparejamiento** no se usa para
-   estas salas: MHXX no tiene.
+2. En la misma Wi-Fi las salas se encuentran sin servidor de salas. Por internet todos necesitan el mismo servidor de
+   salas, y tiene que alojar salas de juego cruzado. El servidor de salas predeterminado de la app solo lista las salas
+   de MHGU, así que mientras **Servidor de salas** quede como viene, las salas de juego cruzado van en cambio por
+   `meoli.viewdns.net`, otro servidor de la comunidad que mantienen jugadores (no este proyecto), que también es el
+   predeterminado de la app de MHXX: no hay nada que poner. Un servidor que escribes en **Servidor de salas** (**Otro...**)
+   también se usa para el juego cruzado, y tiene que ser el mismo en los dos juegos; si no aloja salas de juego cruzado,
+   un aviso lo dice. Con **Servidor de salas** en **Ninguno: solo tu red local**, las salas quedan en la misma Wi-Fi. La
+   **Clave de emparejamiento** no se usa para estas salas: MHXX no tiene.
 3. Juega como en [Jugar en línea, paso a paso](#jugar-en-línea-paso-a-paso): uno crea la sala, los demás la buscan y entran.
    El anfitrión puede estar en cualquiera de los dos juegos. Un aviso dice cuándo entra un jugador de MHXX.
 4. Misiones: el anfitrión publica una en el mostrador, los demás se unen en el **tablón de misiones** y eligen **Listo**
