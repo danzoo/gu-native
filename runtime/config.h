@@ -187,6 +187,8 @@ typedef struct {
     // Crossplay with emulators (runtime/net/net.h, xroom.c, ryuldn.c; the menu's Multiplayer page). Each one's default is
     // zero, so none needs a value in CONFIG_DEFAULT_VALUES (kept last for that)
     int crossplay;            // [Multiplayer] Crossplay: XPLAY_* (net.h): 0 Off, the port's own hubs
+    int play_with_mhxx;       // [Multiplayer] PlayWithMHXX (1.0.3): with Crossplay Off, this app's hubs are crossplay hubs
+                              // with the MHXX port's players (runtime/net/xpia.c, on the hub server's link 0x3800)
     char xroom[256];          // [Multiplayer] Room: a yuzu-family room (Eden, Citron, Sudachi...): host[:port] (24872)
     char xroom_password[64];  // [Multiplayer] RoomPassword: the room's, if it has one
     char xnick[24];           // [Multiplayer] Nickname: ours in a room (4 to 20 letters, digits, spaces, . _ -); "" one made up
