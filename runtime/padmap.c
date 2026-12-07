@@ -3,6 +3,7 @@
 // one, what each of the Switch's buttons should be; that makes an ordinary SDL mapping, which SDL then applies to every
 // controller of that kind, and from there on it is a controller like any other for the rest of the port.
 // (the settings menu: Controls, Map a controller; kept in gamepad_mappings.txt beside mhgurecomp.ini)
+// The file separates buttons with `;` and multiple inputs of one button with `,`: `leftshoulder:b9,b15;rightshoulder:b10`.
 //
 // SDL's own names are by position: "a" is the bottom face button, "b" the right one. The Switch's A is the right one,
 // so A here goes to "b", and a mapped controller is always read by position (host_input.c: padmap_custom).
@@ -11,6 +12,7 @@
 // but a controller reports that only from its first movement, and what rests where has to be known to tell a press.
 #include "padmap.h"
 
+#include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,6 +82,95 @@ static char g_saved[PADMAP_MAX * 4][GUID_TEXT];  // those mapped by the player
 static int g_nsaved;
 
 // ---- the file: one SDL mapping a line, the first field the controller's GUID
+// Its fields are separated by `;`, and a comma inside a field gives that Switch button more inputs:
+// `leftshoulder:b9,b15;rightshoulder:b10`. SDL only understands `field:input` pairs separated by commas, so that line
+// is expanded to `leftshoulder:b9,leftshoulder:b15,rightshoulder:b10` before it reaches SDL. Old comma-only files work.
+typedef struct {
+    char *s;
+    size_t n, cap;
+} Buf;
+
+static bool buf_add(Buf *b, const char *s, size_t n) {
+    if (!b->s || b->n + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 64;
+        while (b->n + n + 1 > cap) cap *= 2;
+        char *p = realloc(b->s, cap);
+        if (!p) return false;
+        b->s = p, b->cap = cap;
+    }
+    if (n) memcpy(b->s + b->n, s, n);
+    b->n += n, b->s[b->n] = 0;
+    return true;
+}
+
+static void trim_token(const char **s, size_t *n) {
+    while (*n && (**s == ' ' || **s == '\t')) (*s)++, (*n)--;
+    while (*n && ((*s)[*n - 1] == ' ' || (*s)[*n - 1] == '\t')) (*n)--;
+}
+
+static bool bare_input(const char *s, size_t n) {  // b9, a2~, +a0, -a1, h0.1: no control name before the input
+    size_t i = 0;
+    if (i < n && (s[i] == '+' || s[i] == '-')) i++;
+    if (i >= n) return false;
+    char kind = s[i++];
+    if (kind != 'a' && kind != 'b' && kind != 'h') return false;
+    if (i >= n || !isdigit((unsigned char)s[i])) return false;
+    while (i < n && isdigit((unsigned char)s[i])) i++;
+    if (kind == 'h') {
+        if (i >= n || s[i] != '.') return false;
+        i++;
+        if (i >= n || !isdigit((unsigned char)s[i])) return false;
+        while (i < n && isdigit((unsigned char)s[i])) i++;
+    } else if (i < n && s[i] == '~') i++;
+    return i == n;
+}
+
+// guid<sep>name<sep>out:in[,in...];out:in... -> SDL's comma form; <sep> is ',' or ';'
+static char *mapping_expand(const char *line) {
+    const char *p = line;
+    Buf out = {0};
+    for (int i = 0; i < 2; i++) {  // the GUID and the name: either separator, spaces allowed in the name
+        const char *sep = strpbrk(p, ",;");
+        if (!sep || !buf_add(&out, p, (size_t)(sep - p)) || !buf_add(&out, ",", 1)) {
+            free(out.s);
+            return NULL;
+        }
+        p = sep + 1;
+    }
+    char control[64] = "";
+    size_t nc = 0;
+    bool ok = true;
+    while (*p) {
+        const char *sep = strpbrk(p, ",;");  // ',' from an older file, ';' from the current one
+        size_t n = sep ? (size_t)(sep - p) : strlen(p);
+        const char *t = p;
+        trim_token(&t, &n);
+        if (n) {
+            const char *colon = memchr(t, ':', n);
+            if (colon) {
+                const char *name = t;
+                size_t fn = (size_t)(colon - t);
+                trim_token(&name, &fn);
+                if (fn < sizeof control) {
+                    memcpy(control, name, fn);
+                    control[fn] = 0, nc = fn;
+                } else control[0] = 0, nc = 0;
+                ok = buf_add(&out, t, n);
+            } else if (nc && bare_input(t, n))
+                ok = buf_add(&out, control, nc) && buf_add(&out, ":", 1) && buf_add(&out, t, n);
+            else ok = buf_add(&out, t, n);
+            if (!ok) break;
+        }
+        if (!sep) break;
+        ok = buf_add(&out, ",", 1);  // SDL's field separator
+        p = sep + 1;
+    }
+    if (ok) ok = buf_add(&out, "", 0);
+    if (ok) return out.s;
+    free(out.s);
+    return NULL;
+}
+
 static bool guid_saved(const char *guid) {
     for (int i = 0; i < g_nsaved; i++)
         if (!strcmp(g_saved[i], guid)) return true;
@@ -99,7 +190,7 @@ static void file_put(const char *guid, const char *line) {
         char l[1024];
         size_t n = strlen(guid);
         while (fgets(l, sizeof l, f))
-            if (strncmp(l, guid, n) || l[n] != ',') fputs(l, o);
+            if (strncmp(l, guid, n) || (l[n] != ',' && l[n] != ';')) fputs(l, o);
         fclose(f);
     }
     if (line) fprintf(o, "%s\n", line);
@@ -115,10 +206,12 @@ void padmap_init(void) {
     int n = 0;
     while (fgets(l, sizeof l, f)) {
         l[strcspn(l, "\r\n")] = 0;
-        char *comma = strchr(l, ',');
-        if (!comma || SDL_AddGamepadMapping(l) < 0) continue;
-        *comma = 0;
-        remember(l);
+        char *mapping = mapping_expand(l);
+        if (!mapping) continue;
+        int added = SDL_AddGamepadMapping(mapping);
+        if (added < 0) { free(mapping); continue; }
+        remember(mapping);  // the expanded form starts with "guid,name,"
+        free(mapping);
         n++;
     }
     fclose(f);
@@ -192,9 +285,11 @@ static void apply(void) {
         if (*c == ',' || *c == '\r' || *c == '\n') *c = ' ';
     int n = snprintf(line, sizeof line, "%s,%s,", guid, name);
     for (int i = 0; i < STEP_COUNT; i++)
-        if (P.input[i][0]) n += snprintf(line + n, sizeof line - (size_t)n, "%s:%s,", STEPS[i].field, P.input[i]);
-    snprintf(line + n, sizeof line - (size_t)n, "platform:%s,", SDL_GetPlatform());
-    int r = SDL_AddGamepadMapping(line);
+        if (P.input[i][0]) n += snprintf(line + n, sizeof line - (size_t)n, "%s:%s;", STEPS[i].field, P.input[i]);
+    n += snprintf(line + n, sizeof line - (size_t)n, "platform:%s;", SDL_GetPlatform());
+    char *mapping = mapping_expand(line);  // the file's `;` form, as SDL's comma-separated mapping
+    int r = mapping ? SDL_AddGamepadMapping(mapping) : -1;
+    free(mapping);
     LOG("[padmap] %s: %s (%s)\n", name, line, r < 0 ? SDL_GetError() : "in use");
     if (r < 0) return;
     file_put(guid, line);
