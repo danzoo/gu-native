@@ -4,6 +4,10 @@
 // controller of that kind, and from there on it is a controller like any other for the rest of the port.
 // (the settings menu: Controls, Map a controller; kept in gamepad_mappings.txt beside mhgurecomp.ini)
 // The file separates buttons with `;` and multiple inputs of one button with `,`: `leftshoulder:b9,b15;rightshoulder:b10`.
+// It can hold several sets of mappings, each under a `[name]` line; the settings menu switches between them at once
+// (padmap_scheme_use). Lines before any `[name]` are the "Default" set. A mapping made in the menu goes into the set in
+// use. A file with no `[name]` lines works as before. A `# active: name` line at the top keeps the set in use by name,
+// so the next start opens on it (by name, not index: a set taken out of the file shifts the others).
 //
 // SDL's own names are by position: "a" is the bottom face button, "b" the right one. The Switch's A is the right one,
 // so A here goes to "b", and a mapped controller is always read by position (host_input.c: padmap_custom).
@@ -31,6 +35,9 @@
 #define TRIGGER_REST 20000      // an axis resting beyond this runs from one end to the other, as a trigger's
 #define INPUT_TEXT 16
 #define GUID_TEXT 33            // (SDL_GUIDToString: 32 digits)
+#define SCHEME_MAX PADMAP_SCHEMES        // the sets of mappings the file holds ([name] lines)
+#define SCHEME_NAME PADMAP_SCHEME_NAME
+#define ACTIVE_PREFIX "# active:"        // the set in use, a comment line at the top of the file
 
 static const struct { const char *field, *title; } STEPS[] = {
     {"b", "A (right button: confirm, special attack)"},
@@ -80,6 +87,19 @@ static struct {
 } P;
 static char g_saved[PADMAP_MAX * 4][GUID_TEXT];  // those mapped by the player
 static int g_nsaved;
+
+// ---- the sets of mappings ([name] lines): the one in use, and switching between them (the menu's rows)
+typedef struct { char guid[GUID_TEXT], line[1024]; } SchemeLine;
+static struct {
+    char name[SCHEME_NAME];
+    SchemeLine *lines;
+    int n, cap;
+} g_schemes[SCHEME_MAX];
+static int g_nschemes;
+static int g_active;          // the set in use
+static int g_switch = -1;     // a set asked for (index), applied in padmap_poll on SDL's thread
+static int g_reload;          // the file was read again (a set taken out): apply the set in use anew
+static int g_serial;          // each change of what SDL was given: host_input reopens its controllers
 
 // ---- the file: one SDL mapping a line, the first field the controller's GUID
 // Its fields are separated by `;`, and a comma inside a field gives that Switch button more inputs:
@@ -182,40 +202,207 @@ static void remember(const char *guid) {
         snprintf(g_saved[g_nsaved++], GUID_TEXT, "%s", guid);
 }
 
-// file without the line of guid, then `line` if any
-static void file_put(const char *guid, const char *line) {
+// a `[name]` line's name ("" not one); and the set of that name (-1 none)
+static bool scheme_header(const char *l, char *name) {
+    if (l[0] != '[') return false;
+    const char *end = strchr(l, ']');
+    if (!end) return false;
+    const char *t = l + 1;
+    size_t n = (size_t)(end - t);
+    trim_token(&t, &n);
+    if (!n || n >= SCHEME_NAME) return false;
+    memcpy(name, t, n);
+    name[n] = 0;
+    return true;
+}
+
+static int scheme_find(const char *name) {
+    for (int i = 0; i < g_nschemes; i++)
+        if (!strcmp(g_schemes[i].name, name)) return i;
+    return -1;
+}
+
+// the `# active: name` line's name ("" not one)
+static bool active_line(const char *l, char *name) {
+    const char *t = l;
+    size_t n = strcspn(t, "\r\n");
+    const size_t prefix = sizeof ACTIVE_PREFIX - 1;
+    if (n < prefix || strncmp(t, ACTIVE_PREFIX, prefix)) return false;
+    t += prefix, n -= prefix;
+    trim_token(&t, &n);
+    if (!n || n >= SCHEME_NAME) return false;
+    memcpy(name, t, n);
+    name[n] = 0;
+    return true;
+}
+
+// a mapping line into scheme k of the memory (the file's own write is file_put's)
+static void scheme_put(int k, const char *guid, const char *line) {
+    for (int i = 0; i < g_schemes[k].n; i++)
+        if (!strcmp(g_schemes[k].lines[i].guid, guid)) {
+            if (line) snprintf(g_schemes[k].lines[i].line, 1024, "%s", line);
+            else {
+                g_schemes[k].lines[i] = g_schemes[k].lines[--g_schemes[k].n];
+                if (!g_schemes[k].n) { free(g_schemes[k].lines), g_schemes[k].lines = NULL, g_schemes[k].cap = 0; }
+            }
+            return;
+        }
+    if (!line) return;
+    if (g_schemes[k].n == g_schemes[k].cap) {
+        int cap = g_schemes[k].cap ? g_schemes[k].cap * 2 : 4;
+        SchemeLine *p = realloc(g_schemes[k].lines, (size_t)cap * sizeof *p);
+        if (!p) return;
+        g_schemes[k].lines = p, g_schemes[k].cap = cap;
+    }
+    SchemeLine *sl = &g_schemes[k].lines[g_schemes[k].n++];
+    memcpy(sl->guid, guid, GUID_TEXT);
+    snprintf(sl->line, 1024, "%s", line);
+}
+
+// file without the line of guid in scheme k, then `line` if any, under its [name]
+static void file_put(int k, const char *guid, const char *line) {
     FILE *f = fopen(FILE_NAME, "r"), *o = fopen(FILE_NAME ".tmp", "w");
     if (!o) { LOG("[padmap] can't write %s\n", FILE_NAME); if (f) fclose(f); return; }
+    int cur = 0;
     if (f) {
         char l[1024];
         size_t n = strlen(guid);
-        while (fgets(l, sizeof l, f))
-            if (strncmp(l, guid, n) || (l[n] != ',' && l[n] != ';')) fputs(l, o);
+        while (fgets(l, sizeof l, f)) {
+            char nm[SCHEME_NAME];
+            if (scheme_header(l, nm)) {
+                int j = scheme_find(nm);
+                cur = j >= 0 ? j : -1;  // (a set the memory doesn't know: its lines pass through untouched)
+            }
+            if (!(cur == k && !strncmp(l, guid, n) && (l[n] == ',' || l[n] == ';'))) fputs(l, o);
+        }
         fclose(f);
     }
-    if (line) fprintf(o, "%s\n", line);
+    if (line) {
+        if (k != cur) fprintf(o, "[%s]\n", g_schemes[k].name);
+        fprintf(o, "%s\n", line);
+    }
     fclose(o);
     remove(FILE_NAME);
     rename(FILE_NAME ".tmp", FILE_NAME);
 }
 
-void padmap_init(void) {
+// keep the set in use in the file: a comment line at the top, so the next start opens on it. It is a comment to the
+// reader below, and SDL's own database readers ignore it too. Everything else is copied as it was.
+static void active_save(const char *name) {
+    FILE *f = fopen(FILE_NAME, "r"), *o = fopen(FILE_NAME ".tmp", "w");
+    if (!o) { LOG("[padmap] can't write %s\n", FILE_NAME); if (f) fclose(f); return; }
+    fprintf(o, "%s %s\n", ACTIVE_PREFIX, name);
+    if (f) {
+        char l[1024];
+        while (fgets(l, sizeof l, f)) {
+            char nm[SCHEME_NAME];
+            if (!active_line(l, nm)) fputs(l, o);
+        }
+        fclose(f);
+    }
+    fclose(o);
+    remove(FILE_NAME);
+    rename(FILE_NAME ".tmp", FILE_NAME);
+}
+
+// the file into g_schemes (SDL is given nothing here). Lines before any [name] are the "Default" set; a file with no
+// [name] lines is that set alone, as before. A line SDL cannot read is kept in its set all the same, so writing the
+// file back never loses it; only giving it to SDL is skipped.
+static void schemes_read(void) {
+    for (int i = 0; i < g_nschemes; i++) free(g_schemes[i].lines);
+    memset(g_schemes, 0, sizeof g_schemes);
+    g_nschemes = 0;
+    g_active = 0;
+    char active_name[SCHEME_NAME] = "";
     FILE *f = fopen(FILE_NAME, "r");
     if (!f) return;
     char l[1024];
-    int n = 0;
+    int cur = -1;
     while (fgets(l, sizeof l, f)) {
         l[strcspn(l, "\r\n")] = 0;
-        char *mapping = mapping_expand(l);
-        if (!mapping) continue;
-        int added = SDL_AddGamepadMapping(mapping);
-        if (added < 0) { free(mapping); continue; }
-        remember(mapping);  // the expanded form starts with "guid,name,"
-        free(mapping);
-        n++;
+        const char *t = l;
+        size_t n = strlen(t);
+        trim_token(&t, &n);
+        if (active_line(l, active_name)) continue;  // (the set to open on; resolved after all the [name] lines)
+        if (!n || t[0] == '#' || t[0] == ';') continue;  // (a comment: SDL's own database files have them)
+        if (l[0] == '[') {
+            char nm[SCHEME_NAME];
+            if (!scheme_header(l, nm)) continue;
+            cur = scheme_find(nm);
+            if (cur < 0) {
+                if (g_nschemes == SCHEME_MAX) { cur = -1; continue; }
+                cur = g_nschemes++;
+                snprintf(g_schemes[cur].name, SCHEME_NAME, "%s", nm);
+            }
+            continue;
+        }
+        if (cur < 0) {
+            if (!g_nschemes) snprintf(g_schemes[g_nschemes++].name, SCHEME_NAME, "Default");
+            cur = 0;
+        }
+        char guid[GUID_TEXT] = "";
+        const char *sep = strpbrk(t, ",;");
+        if (sep && (size_t)(sep - t) < GUID_TEXT) {
+            memcpy(guid, t, (size_t)(sep - t));
+            guid[sep - t] = 0;
+        }
+        if (!guid[0]) continue;
+        char line[1024];
+        snprintf(line, sizeof line, "%.*s", (int)n, t);
+        scheme_put(cur, guid, line);
     }
     fclose(f);
-    LOG("[padmap] %d mapped controller(s)\n", n);
+    if (active_name[0]) {
+        int k = scheme_find(active_name);
+        if (k >= 0) g_active = k;  // (a name no longer in the file: open on the first set)
+    }
+}
+
+// A GUID the set in use doesn't map goes back to what SDL makes of it: SDL_SetGamepadMapping(id, NULL) puts an empty
+// API-priority mapping ("*,*,") over SDL's own database entry, so a controller of that kind is no gamepad until mapped
+// again - which is what Forget promises. A connected one is found by its GUID; an unplugged one keeps that empty
+// mapping until the game starts again (as Forget always said: the next start reads it as before).
+static void mapping_forget(const char *guid_text) {
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+    for (int i = 0; i < n; i++) {
+        char guid[GUID_TEXT];
+        SDL_GUIDToString(SDL_GetJoystickGUIDForID(ids[i]), guid, sizeof guid);
+        if (!strcmp(guid, guid_text)) { SDL_SetGamepadMapping(ids[i], NULL); break; }
+    }
+    SDL_free(ids);
+}
+
+// scheme k's lines to SDL, over what it was given before: a mapping replaces one of the same GUID (both are
+// API-priority, so the later wins), and a GUID the set doesn't have is forgotten. g_saved follows, so padmap_custom
+// answers for the set in use alone.
+static void scheme_apply(int k, bool persist) {
+    if (k < 0 || k >= g_nschemes) k = 0;
+    for (int i = 0; i < g_nsaved; i++) {
+        bool kept = false;
+        for (int j = 0; j < g_schemes[k].n && !kept; j++)
+            kept = !strcmp(g_schemes[k].lines[j].guid, g_saved[i]);
+        if (!kept) mapping_forget(g_saved[i]);
+    }
+    g_nsaved = 0;
+    int n = 0;
+    for (int i = 0; i < g_schemes[k].n; i++) {
+        char *mapping = mapping_expand(g_schemes[k].lines[i].line);
+        if (!mapping) continue;
+        int added = SDL_AddGamepadMapping(mapping);
+        if (added >= 0) remember(mapping), n++;  // (the expanded form starts with "guid,name,")
+        free(mapping);
+    }
+    g_active = k;
+    if (persist) active_save(g_schemes[k].name);  // (the choice outlives this run; not at startup: nothing changed)
+    g_serial++;
+    LOG("[padmap] scheme \"%s\": %d mapped controller(s)\n", g_schemes[k].name, n);
+}
+
+void padmap_init(void) {
+    schemes_read();
+    if (!g_nschemes) snprintf(g_schemes[g_nschemes++].name, SCHEME_NAME, "Default");  // (a mapping made has somewhere to go)
+    scheme_apply(g_active, false);
 }
 
 bool padmap_custom(SDL_JoystickID id) {
@@ -292,8 +479,10 @@ static void apply(void) {
     free(mapping);
     LOG("[padmap] %s: %s (%s)\n", name, line, r < 0 ? SDL_GetError() : "in use");
     if (r < 0) return;
-    file_put(guid, line);
+    file_put(g_active, guid, line);
+    scheme_put(g_active, guid, line);
     remember(guid);
+    g_serial++;
 }
 
 static void refresh_list(void) {
@@ -321,15 +510,31 @@ void padmap_poll(void) {
     uint64_t now = plat_now_ns();
     bool watched = P.watched && now - P.watched < WATCH_NS;
     if (watched && now >= next_list) refresh_list(), next_list = now + LIST_NS;
+    if (g_switch >= 0) {  // (another set of mappings asked for: the menu's rows)
+        int k = g_switch;
+        g_switch = -1;
+        if (P.joy) stop();  // (its mapping's buttons would be the other set's)
+        if (k != g_active) scheme_apply(k, true);
+        next_list = 0;
+    }
+    if (g_reload) {  // (the file was read again: a set taken out)
+        g_reload = 0;
+        if (P.joy) stop();
+        scheme_apply(g_active, true);
+        next_list = 0;
+    }
     if (P.forget) {
         int i = P.forget - 1;
         P.forget = 0;
         if (i < P.count) {
             char guid[GUID_TEXT];
             SDL_GUIDToString(SDL_GetJoystickGUIDForID(P.ids[i]), guid, sizeof guid);
-            file_put(guid, NULL);
+            file_put(g_active, guid, NULL);
+            scheme_put(g_active, guid, NULL);
+            mapping_forget(guid);
             for (int k = 0; k < g_nsaved; k++)
                 if (!strcmp(g_saved[k], guid)) memcpy(g_saved[k], g_saved[--g_nsaved], GUID_TEXT);
+            g_serial++;
             next_list = 0;
         }
     }
@@ -449,5 +654,94 @@ void padmap_cancel(void) {
 void padmap_forget(int index) {
     pthread_mutex_lock(&g_mu);
     P.forget = index + 1;
+    pthread_mutex_unlock(&g_mu);
+}
+
+// ---- the sets of mappings, for the menu's rows
+int padmap_schemes(char names[][SCHEME_NAME], int max) {
+    pthread_mutex_lock(&g_mu);
+    int n = g_nschemes < max ? g_nschemes : max;
+    for (int i = 0; i < n; i++) memcpy(names[i], g_schemes[i].name, SCHEME_NAME);
+    pthread_mutex_unlock(&g_mu);
+    return n;
+}
+
+int padmap_scheme_active(void) {
+    pthread_mutex_lock(&g_mu);
+    int k = g_active;
+    pthread_mutex_unlock(&g_mu);
+    return k;
+}
+
+void padmap_scheme_use(int index) {
+    pthread_mutex_lock(&g_mu);
+    if (index >= 0 && index < g_nschemes) g_switch = index;
+    pthread_mutex_unlock(&g_mu);
+}
+
+int padmap_serial(void) {
+    pthread_mutex_lock(&g_mu);
+    int s = g_serial;
+    pthread_mutex_unlock(&g_mu);
+    return s;
+}
+
+bool padmap_scheme_new(const char *name) {
+    pthread_mutex_lock(&g_mu);
+    bool ok = false;
+    char clean[SCHEME_NAME];
+    if (name && g_nschemes < SCHEME_MAX) {
+        size_t n = 0;  // (no [ ] or line breaks: the file's own [name] lines)
+        for (const char *c = name; *c && n < SCHEME_NAME - 1; c++)
+            if (*c != '[' && *c != ']' && *c != '\r' && *c != '\n') clean[n++] = *c;
+        clean[n] = 0;
+        const char *t = clean;
+        trim_token(&t, &n);
+        if (n && scheme_find(t) < 0) {
+            FILE *f = fopen(FILE_NAME, "a");
+            if (f) {
+                fprintf(f, "[%s]\n", t);
+                fclose(f);
+                snprintf(g_schemes[g_nschemes].name, SCHEME_NAME, "%s", t);
+                g_switch = g_nschemes++;  // (the new set is the one in use, empty until a controller is mapped)
+                ok = true;
+            } else LOG("[padmap] can't write %s\n", FILE_NAME);
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return ok;
+}
+
+void padmap_scheme_drop(int index) {
+    pthread_mutex_lock(&g_mu);
+    if (index > 0 && index < g_nschemes) {  // ("Default", the first, stays: a file with no [name] lines is it)
+        FILE *f = fopen(FILE_NAME, "r"), *o = fopen(FILE_NAME ".tmp", "w");
+        if (o) {
+            if (f) {
+                char l[1024];
+                bool in = false;
+                while (fgets(l, sizeof l, f)) {
+                    char nm[SCHEME_NAME];
+                    if (scheme_header(l, nm)) in = !strcmp(nm, g_schemes[index].name);
+                    if (!in) fputs(l, o);
+                }
+                fclose(f);
+            }
+            fclose(o);
+            remove(FILE_NAME);
+            rename(FILE_NAME ".tmp", FILE_NAME);
+            free(g_schemes[index].lines);
+            if (g_switch == index) g_switch = -1;
+            else if (g_switch == g_nschemes - 1) g_switch = index;  // (the last swaps into its place)
+            if (g_active == index) g_active = 0;
+            else if (g_active == g_nschemes - 1) g_active = index;
+            g_schemes[index] = g_schemes[--g_nschemes];
+            memset(&g_schemes[g_nschemes], 0, sizeof g_schemes[g_nschemes]);
+            g_reload = 1;  // (the set in use is applied anew in padmap_poll, on SDL's thread)
+        } else {
+            LOG("[padmap] can't write %s\n", FILE_NAME);
+            if (f) fclose(f);
+        }
+    }
     pthread_mutex_unlock(&g_mu);
 }
