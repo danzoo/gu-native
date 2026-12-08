@@ -966,6 +966,34 @@ static void pick_pad(void) {  // over every controller SDL sees now: those MHGU_
     SDL_free(ids);
 }
 
+// The set of mappings changed (runtime/padmap.c: a switch, a mapping saved, one forgotten): SDL applies a mapping as a
+// controller opens, so every open one is opened again. SDL's REMOVED / ADDED events for that reach host_input_event
+// later and find nothing to do (close_pad: gone already; open_pad: open already). The one in use stays the same device.
+static void pad_remap(void) {
+    SDL_JoystickID was = pad ? SDL_GetGamepadID(pad) : 0;
+    for (int i = 0; i < npads; i++) {
+        SDL_Gamepad *old = pads[i].pad;
+        SDL_JoystickID id = SDL_GetGamepadID(old);
+        bool real = pads[i].real;
+        uint64_t opened = pads[i].opened_ns;
+        SDL_CloseGamepad(old);
+        pads[i].pad = NULL;
+        if (old == gyro_pad) gyro_pad = NULL;
+        SDL_Gamepad *p = SDL_OpenGamepad(id);
+        if (p) {
+            pads[i].pad = p, pads[i].real = pad_is_real(p) || padmap_custom(id) || real, pads[i].opened_ns = opened;
+            if (id == was) pad = p;
+        } else {
+            LOG("[input] gamepad %u failed to reopen after the mappings changed: %s\n", (unsigned)id, SDL_GetError());
+            pads[i] = pads[--npads];
+            i--;  // (the one swapped in is looked at too)
+            if (id == was) pad = NULL;
+        }
+    }
+    if (!pad && npads) pad = pads[0].pad;
+    LOG("[input] the mappings changed: %d controller(s) opened again\n", npads);
+}
+
 // While a line of chat is typed the pointer shows, and dragging the box moves it (kept in chat_box.txt)
 static bool chat_mouse(const SDL_Event *e) {
     static bool dragging;
@@ -1609,6 +1637,10 @@ void host_input_update(void) {
     kbm_poll();
 #endif
     padmap_poll();
+    static int padmap_was = -1;
+    int padmap_now = padmap_serial();
+    if (padmap_was >= 0 && padmap_now != padmap_was) pad_remap();  // (another set of mappings, a save, a forget)
+    padmap_was = padmap_now;
     rumble_update();
     finger_due();  // (tests: fingers waiting for their time, every update: their ms count)
     control_poll();

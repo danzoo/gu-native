@@ -136,6 +136,7 @@ sincroniza sola: en el teléfono lo hace una app de sincronización gratuita, y 
 - El engranaje queda siempre en pantalla, así que siempre puedes abrir las opciones. También puedes apretar **+** y **-** juntos
 - El clic de la palanca derecha fija al monstruo (con el **Tipo de control 3** del juego, cuyo clic cambia el objetivo, mantenla apretada). Mientras está fijado, aparece un candado junto al ícono del objetivo, y los disparos de una ballesta apuntan al cuerpo del monstruo, igual que con los controles táctiles
 - **Cualquier mando:** si el juego no lee bien el tuyo, entra al engranaje, **Controles**, **Mando**, **Mapear un mando**, y aprieta cada botón una vez. Queda guardado para ese modelo. Si un mando no se puede leer hasta mapearlo, la app te avisa al conectarlo
+  - En `gamepad_mappings.txt`, los botones se separan con `;` y una coma da varias entradas del mando a un mismo botón: `leftshoulder:b9,b15;rightshoulder:b10` envía `b9` y `b15` a **L**, y `b10` a **R**. También sirven ejes y sombreros (`dpup:h0.1,h0.2;+leftx:+a0,-a0`). Quita antes la entrada anterior de ese mismo botón (`lefttrigger:b15` en el ejemplo): SDL usa la primera entrada que encuentra para cada botón del mando. Los archivos que siguen usando `,` entre botones se leen igual, y el GUID y el nombre también pueden separarse con `;`
 
 ### ¿Qué tan bien corre?
 

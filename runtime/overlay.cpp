@@ -514,22 +514,62 @@ void overlay_init(const char *font_path, float font_size, int menu_key) {
     g_font_size = font_size > 0 ? font_size : 12.0f;
     ImFontConfig cfg;
     cfg.SizePixels = g_font_size;
+    // (the port's own font: Alimama ShuHeiTi Bold, Latin and Chinese both - the menus, the chat and the hunting aids'
+    // names read in Chinese too. Android: the APK's assets, SDL's file functions reach them by a relative path; a
+    // desktop: the fonts folder beside the executable, as game_files.txt is. Its license: licenses/AlimamaShuHeiTi.txt)
+    ImFont *font = nullptr;
+    bool bundled = false;
+    {
+        size_t n = 0;
+        void *data = nullptr;
+#ifdef __ANDROID__
+        data = SDL_LoadFile("fonts/AlimamaShuHeiTi-Bold.otf", &n);
+#else
+        char exe[1100] = "";
+        if (plat_exe_path(exe, sizeof exe - 64)) {
+            char *b = strrchr(exe, '\\'), *b2 = strrchr(exe, '/');
+            if (b2 > b) b = b2;
+            if (b) strcpy(b + 1, "fonts/AlimamaShuHeiTi-Bold.otf");
+            data = SDL_LoadFile(exe, &n);
+        }
+#endif
+        if (data) {
+            // (1.92: the data must live as long as the atlas - glyphs bake on demand. SDL_malloc's block, never freed:
+            // the atlas does not own it, and it stays for the whole run)
+            cfg.FontDataOwnedByAtlas = false;
+            font = io.Fonts->AddFontFromMemoryTTF(data, (int)n, g_font_size, &cfg);
+            bundled = font != nullptr;
+            if (!font) SDL_free(data);
+        }
+    }
+    if (bundled) {
+        // (the font has Latin plain and Chinese, but not the accented capitals the Spanish menu uses - Á, É, Ñ...
+        // ImGui's own vector font has them: merged after it, it fills only what the font lacks, and stays out of its way)
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        merge.SizePixels = g_font_size;
+        merge.Flags |= ImFontFlags_NoLoadError;
+        io.Fonts->AddFontDefaultVector(&merge);
+    }
 #ifdef __ANDROID__
     static const char *const sys_fonts[] = {"/system/fonts/Roboto-Medium.ttf", "/system/fonts/RobotoStatic-Regular.ttf",
                                             "/system/fonts/Roboto-Regular.ttf"};  // (the system's; Forge's is Roboto Medium)
     for (const char *p : sys_fonts)
-        if (!font_path && access(p, R_OK) == 0) font_path = p;
+        if (!font && !font_path && access(p, R_OK) == 0) font_path = p;
 #endif
-    ImFont *font = font_path ? io.Fonts->AddFontFromFileTTF(font_path, g_font_size, &cfg) : nullptr;
+    if (!font && font_path) font = io.Fonts->AddFontFromFileTTF(font_path, g_font_size, &cfg);
     if (!font) io.Fonts->AddFontDefaultVector(&cfg);
 #ifdef __ANDROID__
     // (the titles' serif, as the game's own and the MH4U port's: the second font, settings_panel.cpp title_font; a phone
-    // without one has the main font there)
-    const char *serif = nullptr;
-    for (const char *p : {"/system/fonts/NotoSerif-Bold.ttf", "/system/fonts/NotoSerif-Regular.ttf"})
-        if (!serif && access(p, R_OK) == 0) serif = p;
-    if (serif && io.Fonts->AddFontFromFileTTF(serif, g_font_size, &cfg))
-        LOG("[forge] titles in %s\n", serif);
+    // without one has the main font there. The port's own font covers Chinese, the serif does not: only with the old
+    // fonts, so the titles never lose glyphs the main font has)
+    if (!bundled) {
+        const char *serif = nullptr;
+        for (const char *p : {"/system/fonts/NotoSerif-Bold.ttf", "/system/fonts/NotoSerif-Regular.ttf"})
+            if (!serif && access(p, R_OK) == 0) serif = p;
+        if (serif && io.Fonts->AddFontFromFileTTF(serif, g_font_size, &cfg))
+            LOG("[forge] titles in %s\n", serif);
+    }
 #endif
 #ifdef _WIN32
     // (ImGui's own font has Latin-1 only: what it lacks - the thank-you's em dash, a licence's quotes, a chat line in another
@@ -567,7 +607,8 @@ void overlay_init(const char *font_path, float font_size, int menu_key) {
     }
     g_enabled = true;
     LOG("[forge] ImGui %s overlay: %s opens the menu (font %s, %.0f px)\n", IMGUI_VERSION,
-        SDL_GetScancodeName((SDL_Scancode)menu_key), font ? font_path : "ImGui's", g_font_size);
+        SDL_GetScancodeName((SDL_Scancode)menu_key),
+        bundled ? "Alimama ShuHeiTi Bold" : font ? font_path : "ImGui's", g_font_size);
 }
 
 // ------------------------------------------------------------------ notices (any thread -> game thread)

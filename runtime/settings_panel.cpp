@@ -968,6 +968,9 @@ bool equal(const Config &a, const Config &b) {
     SAME(face_buttons);
     SAME(ldn_port);
     SAME(sync_small_monsters);
+    SAME(crossplay);       // (Multiplayer, Play online with, and its room / server rows below)
+    SAME(xroom_host);
+    SAME(xroom_host_port);
     SAME(play_with_mhxx);  // (1.0.2.6: Multiplayer, Play with MHXX players)
     SAME(bonus_content);
     SAME(flex_cancel);  // (Gameplay > Comforts)
@@ -1041,7 +1044,9 @@ bool equal(const Config &a, const Config &b) {
     if (memcmp(a.binds, b.binds, sizeof a.binds))
         return false;
     if (strcmp(a.ldn_join, b.ldn_join) || strcmp(a.ldn_server, b.ldn_server) || strcmp(a.ldn_key, b.ldn_key) ||
-        strcmp(a.chat_key, b.chat_key) || strcmp(a.gpu, b.gpu))
+        strcmp(a.chat_key, b.chat_key) || strcmp(a.gpu, b.gpu) || strcmp(a.xroom, b.xroom) ||
+        strcmp(a.xroom_password, b.xroom_password) || strcmp(a.xnick, b.xnick) ||
+        strcmp(a.ryu_server, b.ryu_server) || strcmp(a.ryu_passphrase, b.ryu_passphrase))
         return false;
     for (int n = 0; n < 4; ++n)
         if (a.hp.scale[n] != b.hp.scale[n])
@@ -4900,9 +4905,50 @@ void pad_capture_rows(std::vector<Row> &r) {
                                              : tr("No controller is connected."));
     action(r, "pc.cancel", tr("Cancel"), []() { pop(); });
 }
-// Mapping a controller (runtime/padmap.c): the list of those connected, then its steps
+// Mapping a controller (runtime/padmap.c): the set of mappings in use, the list of those connected, then its steps
+// The sets ([name] lines in gamepad_mappings.txt): a picker switches at once, New... names an empty one, an x takes a
+// set out of the file (not Default, the first). A mapping made goes into the set in use.
+void pad_scheme_row(std::vector<Row> &r) {
+    char schemes[PADMAP_SCHEMES][PADMAP_SCHEME_NAME];
+    int ns = padmap_schemes(schemes, PADMAP_SCHEMES), active = padmap_scheme_active();
+    std::vector<std::string> names;
+    for (int i = 0; i < ns; i++) names.push_back(schemes[i]);
+    Row row;
+    row.id = "pad.scheme";
+    row.title = tr("Mapping scheme");
+    row.value = active < ns ? names[active] : "";
+    row.help = tr("Several sets of controller mappings in gamepad_mappings.txt, each under a [name] line. Pick one and every controller is read by it at once; a mapping you make goes into the set in use.");
+    auto set = [ns](int i) {
+        if (i == ns) {  // (New...)
+            keyboard(tr("New mapping scheme"), "", PADMAP_SCHEME_NAME - 1, [](const std::string &typed, std::string &error) {
+                if (!padmap_scheme_new(typed.c_str())) {
+                    error = tr("That name is taken, or there are already 8 schemes.");
+                    return false;
+                }
+                return true;
+            });
+            return;
+        }
+        padmap_scheme_use(i);
+    };
+    int count = ns;
+    names.push_back(tr("New..."));
+    row.menu = true;
+    row.adjust = [active, count, set](int d) { set((active + d + count) % count); };
+    std::vector<char> removable((size_t)ns + 1, 0);
+    for (int i = 1; i < ns; i++) removable[i] = 1;  // (Default stays)
+    Row copy = row;
+    row.activate = [copy, names, active, set, removable]() {
+        choices(copy, names, active, set, removable, [](int i) {
+            padmap_scheme_drop(i);
+            s.reopen = "pad.scheme", s.reopen_at = i;  // (the picker again, the list as it is now)
+        });
+    };
+    r.push_back(std::move(row));
+}
 void pad_list_rows(std::vector<Row> &r) {
     padmap_watch();
+    pad_scheme_row(r);
     char names[PADMAP_MAX][64];
     bool custom[PADMAP_MAX];
     int n = padmap_list(names, custom, PADMAP_MAX);

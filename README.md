@@ -136,6 +136,7 @@ doesn't sync by itself: a free sync app does it on the phone, and on the PC you 
 - The gear stays on the screen, so you can always open the settings. You can also press **+** and **-** together
 - Clicking the right stick locks onto the monster (with the game's **Control Type 3**, whose click changes the target, hold it instead). While the lock is on, a padlock shows by the target icon, and a bowgun's shots aim at the monster's body, as with the touch controls
 - **Any controller:** if the game doesn't read yours well, go to the gear, **Controls**, **Controller**, **Map a controller**, and press each button once. It's kept for that model. If a controller can't be read until it is mapped, the app tells you when you connect it
+  - In `gamepad_mappings.txt`, buttons are separated by `;` and a comma gives one button several controller inputs: `leftshoulder:b9,b15;rightshoulder:b10` maps both `b9` and `b15` to **L** and `b10` to **R**. Axes and hats work as well (`dpup:h0.1,h0.2;+leftx:+a0,-a0`). Remove the old binding of the same input first (`lefttrigger:b15` in that example): SDL uses the first binding it finds for a controller input. Files that still use `,` between buttons are read as before, and the GUID and name may be separated by `;` too
 
 ### How well does it run?
 

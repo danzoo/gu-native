@@ -75,6 +75,9 @@ python "$ROOT/tools/pack_builder_tools.py" --pc "$GAMELIB_ID" "$(m "$DIST")/buil
 cp "$A/pipelines.list" "$DIST/"
 # la lista de los archivos de la 1.4.0 (rutas, tamaños y CRC-32, nada del juego): Verificar archivos del juego (runtime/verify.c)
 cp "$A/game_files.txt" "$DIST/"
+# la fuente del overlay (latín y chino, runtime/overlay.cpp overlay_init): junto al ejecutable, como en el APK
+mkdir -p "$DIST/fonts"
+cp "$A/fonts/AlimamaShuHeiTi-Bold.otf" "$DIST/fonts/"
 # los trucos opcionales del port: el primer arranque los copia a cheats/, apagados (runtime/pc_actions.c)
 cp "$A/cheats/comer_rapido.txt" "$DIST/extras/"
 # el aviso legal y las licencias (Créditos y licencias → Licencias las muestra, el aviso primero): las de Android con lo
@@ -90,7 +93,7 @@ rm -rf "$L" && mkdir -p "$L"
   echo; cat "$A/licenses/LEGAL.txt"; } > "$L/LEGAL.txt"
 cp "$ROOT/LICENSE" "$L/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES" "$L/THIRD_PARTY_NOTICES.txt"
-cp "$A/licenses/shaderc.txt" "$A/licenses/volk.txt" "$L/"
+cp "$A/licenses/shaderc.txt" "$A/licenses/volk.txt" "$A/licenses/AlimamaShuHeiTi.txt" "$L/"
 # (SDL3.txt: SDL's zlib license, then yuv2rgb's BSD license and the others SDL3.dll needs, as the APK's)
 sed 's/(libSDL3\.so)/(SDL3.dll, beside MHGU.exe)/' "$A/licenses/SDL3.txt" > "$L/SDL3.txt"
 # FFmpeg (LGPL 2.1+): how mhguffmpeg.dll was made, for anyone to make their own and put it in its place. FFCONF is
@@ -187,7 +190,7 @@ if [ "${PACK:-0}" = 1 ]; then
   fi
   XZ=""; [ -f "$DIST/libxess.dll" ] && XZ=MHGU/libxess.dll  # (XeSS-SR, when this build has it)
   (cd "$OUT" && "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -c -f "$Z" MHGU/MHGU.exe MHGU/mhguffmpeg.dll MHGU/SDL3.dll \
-     $XZ MHGU/gamelib_id.txt MHGU/builder_tools.zip MHGU/pipelines.list MHGU/game_files.txt MHGU/extras MHGU/licenses) \
+     $XZ MHGU/gamelib_id.txt MHGU/builder_tools.zip MHGU/pipelines.list MHGU/game_files.txt MHGU/fonts MHGU/extras MHGU/licenses) \
      || { echo "zip: failed"; exit 1; }
   (cd "$OUT" && sha256sum "$Z" > "$Z.sha256.txt")
   echo "zip: $OUT/$Z"; echo "SHA-256: $(cut -d' ' -f1 "$OUT/$Z.sha256.txt")"
