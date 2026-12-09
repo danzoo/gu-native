@@ -316,6 +316,15 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "LowEnd = Off\n"
     "\n"
+#ifdef __ANDROID__
+    "; With LowEnd On and the 3D resolution below 100%: the size the HUD and the text are drawn at over the smaller 3D\n"
+    "; picture. Screen: sharp, at the screen's size (up to 720 lines or twice the 3D picture's). 720: at most 720 lines,\n"
+    "; lighter on a weak GPU with a big screen. With3D: in the 3D picture itself, as with LowEnd Off (the lightest, softer\n"
+    "; text). From the next start\n"
+    "; Default: Screen\n"
+    "LowEndHUD = Screen\n"
+    "\n"
+#endif
     "; The shadows of the hunters, monsters and scenery. Off: none, a little faster on a weak GPU\n"
     "; Default: On\n"
     "Shadows = On\n"
@@ -1061,6 +1070,9 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Performance", "ShaderPrewarm", shader_prewarm, true),
     {"Performance", "LowEnd", SET_CHOICE, F(low_end), 0, 0, 0, "Off|false|no|0,On|true|yes|1,Toaster|tostadora|2,Brick|ladrillo|3", NULL, true,
      ERR_MISC},
+    // (fix1208) Low-end mode's HUD: at the screen's size (as before), at most 720 lines, or in the 3D picture (lowend_hud)
+    {"Performance", "LowEndHUD", SET_CHOICE, F(lowend_hud), 0, 0, 0, "Screen|sharp|full,720|light,With3D|3d|game", NULL, true,
+     ERR_MISC},
     ON_OFF("Performance", "Shadows", shadows, false),
     ON_OFF("Performance", "Grass", grass, false),
     ON_OFF("Performance", "Effects", effects, false),
@@ -1646,8 +1658,15 @@ static void fit_aspect(int w, int h, float aspect, int *rw, int *rh) {
 // fsr.c vk_fsr_init: at the screen's size up to 720 lines or twice the 3D's, whichever is more. At a 2712x1220 screen's
 // whole size it drew 9 times the pixels of the 3D at 33%, and a phone with an Adreno 710 was slower with LowEnd than
 // without; Toaster: at most TOASTER_HUD_LINES, for the HUD, the game's last draw and the window's copy)
+// (fix1208) LowEndHUD: 720, at most 720 lines (Toaster's cap stays where lower); With3D, no HUD picture of its own: the
+// HUD is drawn into the 3D picture as without Low-end mode, and the whole frame is scaled up as it is shown (no pass)
 static void lowend_hud(int h, int tw, int th, float aspect) {
+    if (g_config.lowend_hud == LOWEND_HUD_3D) {
+        LOG("[lowend] LowEndHUD With3D: the HUD in the %d-line 3D picture, as without Low-end mode\n", h);
+        return;
+    }
     int ow, oh, cap = g_config.low_end >= LOW_END_TOASTER ? TOASTER_HUD_LINES : h * 2 > 720 ? h * 2 : 720;
+    if (g_config.lowend_hud == LOWEND_HUD_720 && cap > 720) cap = 720;
     if (th > cap) fit_aspect(tw * cap / th, cap, aspect, &ow, &oh);
     else fit_aspect(tw, th, aspect, &ow, &oh);
     g_fsr_output[0] = (uint32_t)ow, g_fsr_output[1] = (uint32_t)oh;

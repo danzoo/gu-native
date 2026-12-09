@@ -267,7 +267,15 @@ typedef struct {
     int end_wait;             // [Comforts] EndWait: END_WAIT_* (runtime/hle/questend.c), the buttons held together to end
                               // the wait after a quest; online once every player with the port has
     float end_wait_hold;      // [Comforts] EndWaitHold: seconds they are held (END_WAIT_HOLD_MIN..MAX)
+    int lowend_hud;           // [Performance] LowEndHUD (fix1208, a phone's Low-end mode below 100 %): LOWEND_HUD_* (config.c
+                              // lowend_hud), the size the HUD is drawn at over the smaller 3D picture. 0 (Screen, the default,
+                              // nothing in CONFIG_DEFAULT_VALUES): as before; a start-up setting
 } Config;
+// [Performance] LowEndHUD: Screen, the HUD at the screen's size up to 720 lines or twice the 3D picture's (as before); 720,
+// at most 720 lines; With3D, in the 3D picture itself, as without Low-end mode (no picture at the HUD's size, nothing to
+// scale up under it). An Adreno 613 (Redmi Note 12R, 2460x1080, the 3D at 1476x648) waited 18-23 ms a frame for its GPU
+// with the HUD at 2460x1080 and 0.6-12 with Toaster's at 1230x540: slower than without Low-end mode
+enum { LOWEND_HUD_SCREEN, LOWEND_HUD_720, LOWEND_HUD_3D };
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
 #define END_WAIT_HOLD_MAX 5.0f
