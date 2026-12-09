@@ -272,6 +272,8 @@ typedef struct {
                               // nothing in CONFIG_DEFAULT_VALUES): as before; a start-up setting
     // (fix1208) after the fields CONFIG_DEFAULT_VALUES names in order: 0 by default, nothing there
     int stats_size;           // [Performance] StatsSize: the FPS counter's size, 0 Medium (the default), 1 Small, 2 Large
+    int near_leaves;          // [Performance] NearLeaves (fix1208): 1 the see-through plants right at the camera fade away and
+                              // are not drawn there (nvn/vulkan/exec.c near_fs); 0 (the default) drawn as always
 } Config;
 // [Performance] LowEndHUD: Screen, the HUD at the screen's size up to 720 lines or twice the 3D picture's (as before); 720,
 // at most 720 lines; With3D, in the 3D picture itself, as without Low-end mode (no picture at the HUD's size, nothing to
@@ -458,6 +460,7 @@ int config_live_upscale_sharp(void);    // [Display] UpscaleFilter: UPSCALE_* (n
 float config_live_fsr1_sharpness(void); // [Display] FSR1Sharpness (nvn/vulkan/fsr.c)
 void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1") as if saved, until the next save
 int config_live_grass(void);            // [Performance] Grass
+int config_live_near_leaves(void);      // [Performance] NearLeaves (nvn/vulkan/exec.c)
 int config_live_effects(void);          // [Performance] Effects
 int config_live_reverb(void);           // [Audio] Reverb
 int config_live_send_all_rewards(void); // [Quest Rewards] SendAllRewards (runtime/hle/rewards.c)
@@ -468,6 +471,7 @@ float config_live_end_wait_hold(void);  // [Comforts] EndWaitHold, seconds (runt
 int config_live_ps1_filter(void);       // [Graphics] PS1Filter (nvn/vulkan/exec.c, ps1.c, fsr.c)
 int config_live_text_outline(void);     // [Graphics] TextOutline (nvn/vulkan/exec.c)
 void config_ps1_test(int on);           // (tests: MHGU_CONTROL "ps1 0|1") as if saved, until the next save
+void config_near_leaves_test(int on);   // (tests: MHGU_CONTROL "nearleaves 0|1") as if saved, until the next save
 void config_text_outline_test(int on);  // (tests: MHGU_CONTROL "textoutline 0|1") as if saved, until the next save
 // [Display] HUDSize as runtime/hud_parts.h reads it (hud_shrink: 100 minus the size): the saved one, or while the settings
 // menu is open the row's (config_hud_preview, from the draft every frame the menu is open; NULL as it closes). True when
