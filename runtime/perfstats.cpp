@@ -387,7 +387,10 @@ extern "C" void perfstats_draw(float w, float h) {
     Span lines[4] = {{0, nr}};
     int nl = 1;
     ImFont *font = ImGui::GetFont();
-    float fs = .026f * h, line = .004f * h, padx = .5f * fs, pady = .22f * fs, lead = .18f * fs, tw, k = 1;
+    // ([Performance] StatsSize, fix1208: Small 1.8 %, Medium 2.6 %, Large 3.4 %)
+    const int size = config_live_stats_size();
+    float fs = (size == 1 ? .018f : size == 2 ? .034f : .026f) * h, line = .004f * h, padx = .5f * fs, pady = .22f * fs,
+          lead = .18f * fs, tw, k = 1;
     auto width = [&](Span s) {
         float x = 0;
         for (int i = s.b; i < s.e; i++) x += font->CalcTextSizeA(fs, FLT_MAX, 0, runs[i].text).x;

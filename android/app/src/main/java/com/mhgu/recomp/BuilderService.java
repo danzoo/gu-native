@@ -38,13 +38,18 @@ import java.util.Map;
  * run by the downloaded CPython through the app's launchers (android/app/src/main/cpp/toolrun.c). A foreground service with a notification and a
  * partial wake lock: it goes on with the screen off or another app in front.
  *
- * Heat and battery (watchHeat): while the phone is warm (thermal status moderate) only two compilers run; severe or
- * worse, or the battery at 15 % or less and not charging, the build waits (SIGSTOP to its processes) and goes on when the
- * phone has cooled down to light (or is charging). A thermal status the battery's temperature and the thermal headroom
- * both contradict (a cool phone) is taken as a wrong reading, and a battery at 47 degrees pauses it whatever the status
- * (as in MH4U for Android's 1.0.1). A build that says nothing for a minute gets a line in its log each minute with what
- * its processes are doing (quiet). Cancelled, closed by Android or cut by a reboot, it keeps its work folder: the next run goes on
- * from the objects already compiled (phone_build.py).
+ * Heat and battery (watchHeat), as MH4U for Android's (1.0.2.6 and after): the heat makes the build slower, never stops
+ * it for good. While the phone is warm (thermal status moderate) only two compilers run, hot (severe or worse) only one;
+ * a severe status on a battery under 40 degrees is taken as a wrong reading (some phones say severe in a freezer) and
+ * counts as warm. Only a battery at 47 degrees pauses it (SIGSTOP to its processes), until 42, and for 5 minutes at most
+ * at a time, then it goes on with one compiler for at least 5 minutes before it may pause again; the battery at 15 % or
+ * less and not charging pauses it until it charges. Go on anyway (the screen, while paused) ends both pauses for the
+ * rest of the run: one compiler. A build that says nothing for a minute gets a line in its log each minute with what its
+ * processes are doing (quiet). Cancelled, closed by Android or cut by a reboot, it keeps its work folder: the next run
+ * goes on from the objects already compiled (phone_build.py). Its process closed by the system while the app lives
+ * (signal 9: memory, or a phone's own heat or battery manager) goes on by itself from there, with fewer compilers, up to
+ * RETRIES times; the app itself closed meanwhile, the next start of the builder's screen goes on by itself
+ * (BuilderActivity), and that run's log keeps the last one (builder_log_prev.txt) and how Android says the app ended.
  *
  * The state (Job) lives in this process; state.txt in the builder's folder says a run was going on, so a later start can
  * say it was interrupted. The log of every run is builder_log.txt in the app's folder (Share log takes it). The same
@@ -53,7 +58,7 @@ import java.util.Map;
 public class BuilderService extends Service {
     static final String TAG = "MHGU";
     static final String EXTRA_GAME = "game";
-    static final String ACTION_CANCEL = "cancel";
+    static final String ACTION_CANCEL = "cancel", ACTION_ANYWAY = "anyway";
     private static final String CHANNEL = "builder";
     private static final int NOTE = 46;
     static final String LIBRARY = "libmhgugame.so";
@@ -63,15 +68,19 @@ public class BuilderService extends Service {
 
     /** What a run is doing, for the screen and the notification. */
     static final class Job {
-        volatile String status = "idle";  // idle, running, warm, paused-hot, paused-battery, done, failed, cancelled
+        volatile String status = "idle";  // idle, running, warm, hot, paused-hot, paused-battery, done, failed, cancelled
         volatile String stage = "tools", detail = "";
         volatile long done, total, started, stageStarted;
         volatile String errorStage = "", errorText = "", library = "";
         volatile String folder = "";  // (the game folder of the run: the screen opened from the notification shows it)
         volatile float batteryC = Float.NaN;  // (the battery's temperature at the last heat check, for the screen)
         volatile long lastLine;  // (when the build last said something: quiet)
+        volatile boolean anyway;  // (Go on anyway: no pause for the rest of the run, ACTION_ANYWAY)
+        volatile int attempt = 1;  // (the run's go after its process was closed by the system: RETRIES)
         final ArrayDeque<String> tail = new ArrayDeque<>();
-        boolean active() { return status.equals("running") || status.equals("warm") || status.startsWith("paused"); }
+        boolean active() {
+            return status.equals("running") || status.equals("warm") || status.equals("hot") || status.startsWith("paused");
+        }
     }
 
     static final Job job = new Job();
@@ -97,6 +106,8 @@ public class BuilderService extends Service {
 
     static File stateFile(Context c) { return new File(BuilderTools.root(c), "state.txt"); }
     static File logFile(Context c) { return new File(AppHome.home(c), "builder_log.txt"); }
+    /** The log of a run the app was closed in, kept when the next one starts (Share log takes it too). */
+    static File prevLogFile(Context c) { return new File(AppHome.home(c), "builder_log_prev.txt"); }
     static File work(Context c) { return new File(BuilderTools.root(c), "work"); }
 
     /** A run that was going on when the app was closed (state.txt says running): what it was building, or null. */
@@ -157,6 +168,15 @@ public class BuilderService extends Service {
             if (!job.active()) stopSelf();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_ANYWAY.equals(intent.getAction())) {  // (Go on anyway: the next heat check, at once)
+            if (job.active()) {
+                job.anyway = true;
+                synchronized (heatWake) { heatWake.notifyAll(); }
+            } else {
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
         if (intent == null || job.active()) return START_NOT_STICKY;
         final String game = intent.getStringExtra(EXTRA_GAME);
         synchronized (job.tail) { job.tail.clear(); }
@@ -167,6 +187,8 @@ public class BuilderService extends Service {
         job.errorStage = job.errorText = job.library = "";
         job.folder = game == null ? "" : game;
         job.started = job.stageStarted = System.currentTimeMillis();
+        job.anyway = false;
+        job.attempt = 1;
         cancel = false;
         changed();
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -190,11 +212,25 @@ public class BuilderService extends Service {
     }
 
     private void run(String game) {
+        // (a run the app was closed in: its log kept beside the new one, and how Android says the app ended)
+        boolean cut = BuilderTools.readText(stateFile(this)).startsWith("running");
+        if (cut && logFile(this).isFile()) {
+            prevLogFile(this).delete();
+            logFile(this).renameTo(prevLogFile(this));
+        }
         try (OutputStream log = new FileOutputStream(logFile(this), false)) {
             say(log, "MHGU builder, " + new java.util.Date() + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android "
                     + Build.VERSION.RELEASE + ", " + Runtime.getRuntime().availableProcessors() + " cores, "
                     + (totalMemory() >> 20) + " MB");
             say(log, "game " + game);
+            if (cut) {
+                say(log, "the last run was cut with the app closed (its log: builder_log_prev.txt); how Android says the app ended:");
+                try {
+                    for (String e : Diag.exits(this, 3)) say(log, "  " + e);
+                } catch (RuntimeException e) {
+                    say(log, "  (not known: " + e + ")");
+                }
+            }
             say(log, "heat at the start: " + heatReading());  // (one reading in every log, a cool phone's too)
             BuilderTools.writeText(stateFile(this), "running\n" + game);
             dropTrash(this);  // (a start over's folder set aside and not deleted yet: the app was closed meanwhile)
@@ -216,7 +252,26 @@ public class BuilderService extends Service {
             });
             say(log, "tools: " + BuilderTools.PYTHON.name + " " + BuilderTools.PYTHON.version + ", " + BuilderTools.ZIG.name + " "
                     + BuilderTools.ZIG.version);
-            int code = build(log, game);
+            int code;
+            for (;;) {
+                code = build(log, game);
+                if (cancel || (code != 137 && code != 9) || job.attempt > RETRIES) break;
+                // its process closed by the system while the app lives (signal 9: memory, or a phone's own heat or battery
+                // manager): again from where it stopped, after a pause for the memory to come back, with fewer compilers
+                noteClosed();
+                job.attempt++;
+                say(log, "the build's process was closed by the system (signal 9: most likely memory, or the phone's own "
+                        + "heat or battery manager): it goes on from where it stopped in " + RETRY_WAIT_MS / 1000
+                        + " s, with fewer compilers (go " + job.attempt + " of " + (RETRIES + 1) + "); " + memLine(
+                        BuilderTools.readText(new File("/proc/meminfo"))));
+                job.status = "running";
+                job.errorStage = job.errorText = "";
+                note();
+                changed();
+                long until = System.currentTimeMillis() + RETRY_WAIT_MS;
+                while (!cancel && System.currentTimeMillis() < until) Thread.sleep(500);
+                if (cancel) break;
+            }
             if (cancel) finish("cancelled", "", "");
             else if (code == 0 && !job.library.isEmpty()) finish("done", "", "");
             else if (code == 137 || code == 9) finish("failed", "memory", "a process was closed by Android (most likely for memory)");
@@ -358,6 +413,18 @@ public class BuilderService extends Service {
         }
     }
 
+    /** A build whose process the system closed goes on by itself this many times more (run), after this long. */
+    static final int RETRIES = 3;
+    static final long RETRY_WAIT_MS = 15_000;
+
+    /** The process closed by the system: the next go (and the next run) uses half as many compilers, as finish does. */
+    private void noteClosed() {
+        try {
+            BuilderTools.writeText(new File(BuilderTools.root(this), "last_failure.txt"), "compile " + lastJobs);
+        } catch (IOException ignored) {
+        }
+    }
+
     private void finish(String status, String errorStage, String errorText) {
         job.status = status;
         try {  // (a run that stopped while compiling: the next one uses half as many compilers)
@@ -420,46 +487,67 @@ public class BuilderService extends Service {
     }
 
     // ---- heat and battery
-    /** While warm (thermal status moderate) at most this many compilers run; the others wait, stopped. */
-    static final int WARM_COMPILERS = 2;
-    /** The battery at this temperature (degrees C) or above: too hot, whatever the thermal status says (a phone that
-     *  reports none, as before Android 10, or one that never raises it); the build goes on below BATTERY_COOLED. */
+    /** While warm (thermal status moderate) at most this many compilers run, hot (severe or worse) this many; the others
+     *  wait, stopped. */
+    static final int WARM_COMPILERS = 2, HOT_COMPILERS = 1;
+    /** The battery at this temperature (degrees C) or above pauses the build, whatever the thermal status says, until it is
+     *  below BATTERY_COOLED; the only heat that pauses it. */
     static final float BATTERY_HOT = 47f, BATTERY_COOLED = 42f;
-    /** A thermal status of severe or worse with the battery below BATTERY_COOL and the thermal headroom, where the phone
-     *  gives one, below HEADROOM_HOT, is taken as a wrong reading: some phones report a high status whatever their heat
-     *  (an MH4U player's in a freezer paused "too hot", 2026-11-15; an MH4U player's Oppo Reno 3 with its battery at 35
-     *  degrees, 1.0.2). It counts as warm then: two compilers, the build goes on. A battery under 40 degrees isn't a hot
-     *  phone; above, the status stands, and BATTERY_HOT pauses it anyway. */
-    static final float BATTERY_COOL = 40f, HEADROOM_HOT = 0.85f;
+    /** A thermal status of severe or worse with the battery below this is taken as a wrong reading and counts as warm:
+     *  some phones report a high status whatever their heat (a player's in a freezer paused "too hot", 2026-11-15; an Oppo
+     *  Reno 3's with its battery at 35 degrees, 1.0.2; a OnePlus GN2200's severe, headroom 1.09, at 37.9 degrees and in a
+     *  fridge, 1.0.2.6, which the headroom used to confirm: the build paused for good). The thermal headroom says the same
+     *  as the status on those phones: it is logged, the rule doesn't go by it. */
+    static final float BATTERY_COOL = 40f;
+    /** A pause for the battery's heat lasts this long at most; then the build goes on with one compiler for at least
+     *  RUN_BETWEEN_PAUSES_MS before it may pause again (a phone whose battery stays hot still ends its build). */
+    static final long PAUSE_MAX_MS = 5 * 60_000L, RUN_BETWEEN_PAUSES_MS = 5 * 60_000L;
     /** A build that has said nothing for this long gets a line in its log, and one more each time again (quiet). */
     static final long QUIET_MS = 60_000;
 
-    /** A severe or worse thermal status on a phone its battery and headroom say is cool: a wrong reading. */
-    static boolean wrongReading(int status, float headroom, float batteryC) {
-        boolean cool = batteryC < BATTERY_COOL && !(headroom >= HEADROOM_HOT);  // (NaN: false; an unknown headroom agrees)
-        return status >= PowerManager.THERMAL_STATUS_SEVERE && cool;
+    /** A severe or worse thermal status on a phone its battery says is cool: a wrong reading (an unknown battery: not). */
+    static boolean wrongReading(int status, float batteryC) {
+        return status >= PowerManager.THERMAL_STATUS_SEVERE && batteryC < BATTERY_COOL;
+    }
+
+    /** How many compilers a state lets run (watchHeatLoop), 0 for a pause. */
+    static int compilersFor(String state) {
+        switch (state) {
+            case "warm": return WARM_COMPILERS;
+            case "hot": return HOT_COMPILERS;
+            case "paused-hot": case "paused-battery": return 0;
+            default: return Integer.MAX_VALUE;
+        }
     }
 
     /**
-     * The heat rule (watchHeat): what the build is to be, from what it was and one reading. Light or cooler: running.
-     * Moderate ("warm"): only WARM_COMPILERS compilers run, the others stopped until it cools to none. Severe or worse:
-     * the whole build waits until the phone is back to light, unless the battery and the headroom say it is cool (a
-     * wrong reading, taken as warm; a paused build goes on then too); the battery at BATTERY_HOT or above waits too,
-     * until below BATTERY_COOLED. 15 % of battery or less, not charging: it waits until it charges (or passes 20 %).
+     * The heat rule (watchHeat): what the build is to be, from what it was and one reading. It never waits for the phone
+     * to cool down: the heat makes it slower. Thermal status none or light: running (from warm or hot, light keeps it warm
+     * until none). Moderate: warm, two compilers. Severe or worse: hot, one compiler; on a battery under BATTERY_COOL a
+     * wrong reading, warm. The battery at BATTERY_HOT or above pauses it, until below BATTERY_COOLED, for PAUSE_MAX_MS at
+     * most (`pausedMs`: how long this pause has lasted), and not again before it has run RUN_BETWEEN_PAUSES_MS since the
+     * last one ended (`sinceResumeMs`): meanwhile hot. 15 % of battery or less, not charging: it waits until it charges (or
+     * passes 20 %). `anyway` (the player's Go on anyway): no pause, hot at the most.
      */
-    static String heatState(String was, int status, float headroom, float batteryC, int level, boolean charging) {
-        boolean cool = batteryC < BATTERY_COOL && !(headroom >= HEADROOM_HOT);
-        int thermal = wrongReading(status, headroom, batteryC) ? PowerManager.THERMAL_STATUS_MODERATE : status;
-        if (batteryC >= BATTERY_HOT) thermal = Math.max(thermal, PowerManager.THERMAL_STATUS_SEVERE);
-        if (was.equals("paused-hot"))  // (until back to light, or cool by its battery; and the battery below BATTERY_COOLED)
-            return thermal < PowerManager.THERMAL_STATUS_SEVERE && (thermal <= PowerManager.THERMAL_STATUS_LIGHT || cool)
-                    && !(batteryC >= BATTERY_COOLED) ? "running" : was;
-        if (was.equals("paused-battery")) return charging || level > 20 ? "running" : was;
-        if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) return "paused-hot";
-        if (!charging && level <= 15) return "paused-battery";
-        if (thermal == PowerManager.THERMAL_STATUS_MODERATE) return "warm";
-        if (was.equals("warm") && thermal == PowerManager.THERMAL_STATUS_LIGHT) return "warm";  // (until it cools to none)
-        return "running";
+    static String heatState(String was, int status, float batteryC, int level, boolean charging, long pausedMs,
+                            long sinceResumeMs, boolean anyway) {
+        int thermal = wrongReading(status, batteryC) ? PowerManager.THERMAL_STATUS_MODERATE : status;
+        boolean slowed = was.equals("warm") || was.equals("hot") || was.equals("paused-hot");
+        String heat = thermal >= PowerManager.THERMAL_STATUS_SEVERE ? "hot"
+                : thermal == PowerManager.THERMAL_STATUS_MODERATE ? "warm"
+                : thermal == PowerManager.THERMAL_STATUS_LIGHT && slowed ? "warm" : "running";
+        // (a hot battery, or one cooling down from it: one compiler)
+        if (batteryC >= BATTERY_HOT || (batteryC >= BATTERY_COOLED && slowed)) heat = "hot";
+        boolean pausedHot = was.equals("paused-hot");
+        boolean batteryHot = pausedHot ? batteryC >= BATTERY_COOLED : batteryC >= BATTERY_HOT;
+        if (batteryHot && !anyway) {
+            if (pausedHot) return pausedMs < PAUSE_MAX_MS ? was : "hot";
+            return sinceResumeMs >= RUN_BETWEEN_PAUSES_MS ? "paused-hot" : "hot";
+        }
+        if (anyway) return heat;
+        if (was.equals("paused-battery")) return charging || level > 20 ? heat : was;
+        if (!charging && level <= 15 && level >= 0) return "paused-battery";
+        return heat;
     }
 
     /** The battery's temperature in an ACTION_BATTERY_CHANGED intent's tenths of a degree: NaN for none (or the 0 some phones give for none). */
@@ -517,14 +605,18 @@ public class BuilderService extends Service {
         }
     }
 
+    /** Go on anyway wakes the heat check at once (ACTION_ANYWAY). */
+    private static final Object heatWake = new Object();
+
     private void watchHeatLoop(OutputStream log) {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        boolean saidWrong = false;
+        boolean saidWrong = false, saidAnyway = false;
         String saidStage = "";  // (a reading at each stage: heatReading)
         long saidQuiet = 0;
+        long pausedAt = 0, resumedAt = 0;  // (this pause for the battery's heat began; the last one ended: heatState)
         try {
             while (!Thread.currentThread().isInterrupted()) {
-                Thread.sleep(5000);
+                synchronized (heatWake) { heatWake.wait(5000); }
                 Process p = process;
                 if (p == null) return;
                 if (!job.stage.equals(saidStage)) {
@@ -542,18 +634,32 @@ public class BuilderService extends Service {
                 boolean charging = battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
                 float batteryC = batteryCelsius(battery == null ? 0 : battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0));
                 job.batteryC = batteryC;
-                boolean wrong = wrongReading(status, headroom, batteryC);
+                boolean wrong = wrongReading(status, batteryC);
                 String reading = "thermal status " + status
                         + (Float.isNaN(headroom) ? "" : String.format(Locale.ROOT, ", headroom %.2f", headroom))
                         + (Float.isNaN(batteryC) ? ", battery temperature unknown" : String.format(Locale.ROOT, ", battery %.1f C", batteryC))
                         + ", battery " + level + "%" + (charging ? ", charging" : "");
                 if (wrong != saidWrong) {
                     saidWrong = wrong;
-                    say(log, wrong ? "heat: " + reading + ": the status is taken as a wrong reading (the phone is cool): it goes on, slower"
-                                   : "heat: " + reading + ": the status agrees with the phone's heat again");
+                    say(log, wrong ? "heat: " + reading + ": the status is taken as a wrong reading (the battery is under "
+                                     + (int) BATTERY_COOL + " C): two compilers"
+                                   : "heat: " + reading + ": the status agrees with the battery's heat again");
                 }
-                String was = job.status, want = heatState(was, status, headroom, batteryC, level, charging);
+                if (job.anyway && !saidAnyway) {
+                    saidAnyway = true;
+                    say(log, "heat: Go on anyway (the player): no pause for the rest of the run");
+                }
+                long now = System.currentTimeMillis();
+                String was = job.status;
+                String want = heatState(was, status, batteryC, level, charging, pausedAt > 0 ? now - pausedAt : 0,
+                                        resumedAt > 0 ? now - resumedAt : Long.MAX_VALUE, job.anyway);
                 if (!want.equals(was)) {
+                    if (want.equals("paused-hot")) pausedAt = now;
+                    if (was.equals("paused-hot")) {
+                        resumedAt = now;
+                        if (!job.anyway && now - pausedAt >= PAUSE_MAX_MS && batteryC >= BATTERY_COOLED)
+                            say(log, "heat: paused " + PAUSE_MAX_MS / 60000 + " min, the most at a time: on with one compiler");
+                    }
                     Log.i(TAG, "builder: " + want + " (" + reading + ")");
                     say(log, "heat: " + want + " (" + reading + ")");
                     job.status = want;
@@ -566,14 +672,14 @@ public class BuilderService extends Service {
                 if (want.startsWith("paused")) {
                     for (int pid : all) android.os.Process.sendSignal(pid, 19);  // SIGSTOP, the parent first
                 } else {
-                    int allowed = want.equals("warm") ? WARM_COMPILERS : Integer.MAX_VALUE, n = 0;
+                    int allowed = compilersFor(want), n = 0;
                     for (int i = all.size() - 1; i >= 0; i--) {  // (the children first)
                         int pid = all.get(i);
                         boolean leaf = leaves.contains(pid);
                         android.os.Process.sendSignal(pid, !leaf || n++ < allowed ? 18 : 19);  // SIGCONT / SIGSTOP
                     }
                 }
-                long now = System.currentTimeMillis(), quiet = now - job.lastLine;
+                long quiet = now - job.lastLine;
                 if (quiet >= QUIET_MS && now - saidQuiet >= QUIET_MS) {
                     saidQuiet = now;
                     say(log, quiet(all, quiet));

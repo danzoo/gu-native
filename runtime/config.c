@@ -360,6 +360,10 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "ShowStats = Off\n"
     "\n"
+    "; The FPS counter's size: Small, Medium or Large (its text 1.8, 2.6 or 3.4 % of the screen's height)\n"
+    "; Default: Medium\n"
+    "StatsSize = Medium\n"
+    "\n"
     "[Controls]\n"
     "; Controller face button layout. Set to \"Label\" to reverse A/B and X/Y on XBox controllers to match the button prompts (not recommended)\n"
     "; Position, Label\n"
@@ -1193,6 +1197,8 @@ const ConfigSetting g_settings[] = {
     {"Village Quests", "HubHP", SET_FACTOR, F(hp.village), 0, HP_SCALE_MIN, HP_SCALE_MAX, NULL, NULL, true, ERR_VILLAGE},
     ON_OFF("Quest Rewards", "SendAllRewards", send_all_rewards, false),  // (runtime/hle/rewards.c reads it as it acts)
     ON_OFF("Gathering", "GatherAll", gather_all, false),  // (runtime/hle/gather.c reads it as it acts)
+    {"Performance", "StatsSize", SET_CHOICE, F(stats_size), 0, 0, 0, "Small,Medium,Large", number_size_values, false,
+     ERR_MISC},
     ON_OFF("Hunting Aids", "MonstersOnMap", monsters_on_map, false),  // (runtime/hle/huntaids.c, each frame)
     ON_OFF("Hunting Aids", "DamageNumbers", damage_numbers, false),
     {"Hunting Aids", "DamageNumberSize", SET_CHOICE, F(number_size), 0, 0, 0, "Small,Medium,Large", number_size_values,

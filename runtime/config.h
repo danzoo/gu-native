@@ -270,6 +270,8 @@ typedef struct {
     int lowend_hud;           // [Performance] LowEndHUD (fix1208, a phone's Low-end mode below 100 %): LOWEND_HUD_* (config.c
                               // lowend_hud), the size the HUD is drawn at over the smaller 3D picture. 0 (Screen, the default,
                               // nothing in CONFIG_DEFAULT_VALUES): as before; a start-up setting
+    // (fix1208) after the fields CONFIG_DEFAULT_VALUES names in order: 0 by default, nothing there
+    int stats_size;           // [Performance] StatsSize: the FPS counter's size, 0 Medium (the default), 1 Small, 2 Large
 } Config;
 // [Performance] LowEndHUD: Screen, the HUD at the screen's size up to 720 lines or twice the 3D picture's (as before); 720,
 // at most 720 lines; With3D, in the 3D picture itself, as without Low-end mode (no picture at the HUD's size, nothing to
@@ -445,6 +447,7 @@ float config_live_touch_opacity(void);
 int config_live_touch_vibration(void);  // [Touch] Vibration
 int config_live_phone_rumble(void);     // [Controls] PhoneRumble
 int config_live_show_stats(void);       // [Performance] ShowStats
+int config_live_stats_size(void);       // [Performance] StatsSize (0 Medium, 1 Small, 2 Large)
 int config_live_generation(void);      // counts the live settings' publishes (runtime/touch.cpp: a frame's key)
 int config_live_pause_background(void); // [Application] PauseInBackground
 int config_live_pause_menu(void);       // [Application] PauseInMenu
