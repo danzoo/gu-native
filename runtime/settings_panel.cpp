@@ -937,6 +937,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(render_h);
     SAME(render_scale);
     SAME(low_end);
+    SAME(lowend_hud);
     SAME(shadows);
     SAME(bloom);
     SAME(grass);
@@ -3122,13 +3123,39 @@ void rows_graphics_10(std::vector<Row> &r) {
         ini("LowEnd"));
 #ifdef __ANDROID__
     r.back().help = tr("For weak phones: turns off bloom, depth of field and shadows, uses lighter textures and keeps the HUD sharp over a smaller 3D picture. It also sets the 3D resolution and the frame rate, and you can change all of them. Toaster: everything for speed and the battery before looks: 25%, 30 FPS, no reverb or grass, and a lighter HUD and textures still. Brick, for very weak phones: all of Toaster's, 15%, and the textures of the 3D world in big sharp squares (less to read from memory), which looks like a game of the late 90s.");
+    // (fix1208, #mh-bug-reports "gama baja rinde menos que normal": an Adreno 613 with a 2460x1080 screen waited 18-23 ms a
+    // frame for its GPU with the HUD at the screen's size, 0.6-12 with Toaster's smaller one) Low-end mode's HUD: its size,
+    // the player's choice (config.c lowend_hud); a start-up setting. Shown with Low-end mode On only: Toaster and Brick keep
+    // theirs at 540 lines, which 720 doesn't lower, and With3D there is the player's choice too
+    if (c.low_end) {
+        add_choice(r, "lowendhud", en_es("Low-end HUD", "HUD de gama baja"),
+                   c.lowend_hud < 0 || c.lowend_hud > LOWEND_HUD_3D ? 0 : c.lowend_hud,
+                   {en_es("Screen (sharp)", "Pantalla (nítido)"), en_es("720 lines", "720 líneas"),
+                    en_es("With the 3D", "Con el 3D")},
+                   [](int v) { s.draft.lowend_hud = v; }, ini("LowEndHUD"));
+        r.back().help = en_es(
+            "How sharp the HUD and the text are in Low-end mode when the 3D resolution is below 100%. Screen (sharp): drawn "
+            "at the screen's own size over the smaller 3D picture, as before. 720 lines: drawn at most 720 lines tall, "
+            "lighter on a weak GPU with a big screen. With the 3D: drawn in the 3D picture itself, as without Low-end mode: "
+            "the lightest, with softer text. On some weak GPUs with a big screen (an Adreno 613 at 2460x1080) the sharp HUD "
+            "costs more than Low-end mode saves; try 720 lines or With the 3D there. Needs a restart.",
+            "Qué tan nítidos son el HUD y los textos en el modo gama baja cuando la resolución 3D está por debajo de 100%. "
+            "Pantalla (nítido): se dibujan al tamaño de la pantalla encima de la imagen 3D más chica, como siempre. 720 "
+            "líneas: se dibujan a 720 líneas de alto como mucho, más liviano en una GPU débil con pantalla grande. Con el "
+            "3D: se dibujan dentro de la imagen 3D, como sin el modo gama baja: lo más liviano, con textos más suaves. En "
+            "algunas GPU débiles con pantalla grande (una Adreno 613 a 2460x1080) el HUD nítido cuesta más de lo que ahorra "
+            "el modo gama baja; ahí probá 720 líneas o Con el 3D. Necesita reiniciar.");
+    }
 #else  // (a PC's GPU takes the game's textures as they are: none smaller, nvn/vulkan/textures.c; config.c turns MSAA and FSR off,
        // and with Toaster FXAA. The switch sets RenderScale for the Resolution the draft has, once: config.c ignores
        // RenderScale with a RenderResolution of its own)
     r.back().help = tr("For a weak GPU, such as integrated graphics: it sets the 3D resolution to about 720 lines for the screen resolution you have now (66% at 1080p, 50% at 1440p, 33% at 4K; with Render resolution on Auto), keeps the HUD and the text sharp, and turns off bloom, depth of field, MSAA and FSR. The frame rate, shadows, FXAA, texture filtering and reverb stay as they are. Toaster, for the weakest: about 540 lines, 30 FPS, no shadows or FXAA, and cheaper texture filtering. Brick, for the very weakest: all of Toaster's, about 360 lines, and the textures of the 3D world in big sharp squares (less to read from memory), which looks like a game of the late 90s. You can change the 3D resolution, the frame rate, shadows and bloom afterwards.");
 #endif
 }
-void reset_graphics_10() { s.draft.low_end = config_defaults().low_end; }
+void reset_graphics_10() {
+    s.draft.low_end = config_defaults().low_end;
+    s.draft.lowend_hud = config_defaults().lowend_hud;
+}
 MENU_ENTRY("graphics", 10, rows_graphics_10, reset_graphics_10);
 void rows_graphics_20(std::vector<Row> &r) {
     Config &c = s.draft;

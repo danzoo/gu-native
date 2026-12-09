@@ -91,6 +91,7 @@ static void frame_gen_to_activity(bool on) {
     if (cls) (*env)->DeleteLocalRef(env, cls);
     (*env)->DeleteLocalRef(env, act);
 }
+void gpu_frame_rate_vote(SDL_Window *win, float fps);  // (fix1208, platform/android_gpu.c: the surface's vote follows the limit)
 static void frame_cap_to_activity(float fps) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
@@ -465,7 +466,7 @@ int ui_run(void) {
         if (action == 13) activity_call("showBuilder");
         static float screen_for = -1;  // (the screen's refresh rate follows the FPS limit: GameActivity.setFrameCap)
         float fps_now = config_live_fps();
-        if (fps_now != screen_for) screen_for = fps_now, frame_cap_to_activity(fps_now);
+        if (fps_now != screen_for) screen_for = fps_now, frame_cap_to_activity(fps_now), gpu_frame_rate_vote(ui_window(), fps_now);
         static int screen_fg = -1;  // (and frame generation's: twice the limit, GameActivity.setFrameGen)
         int fg_now = config_live_frame_gen() ? 1 : 0;
         if (fg_now != screen_fg) screen_fg = fg_now, frame_gen_to_activity(fg_now);
