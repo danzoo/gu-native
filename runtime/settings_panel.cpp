@@ -3221,7 +3221,7 @@ MENU_ENTRY("graphics", 30, rows_graphics_30, reset_graphics_30);
 // picture for it at the start (config.c fsr1_hud): there, changing to or from FSR 1 needs a restart (the row's *)
 void rows_graphics_35(std::vector<Row> &r) {
     add_choice(r, "upscale", en_es("Upscale filter", "Filtro de escalado"), s.draft.upscale_sharp,
-               {en_es("Smooth", "Suave"), en_es("Sharp (nearest)", "Nítido (vecino más cercano)"), "FSR 1"},
+               {en_es("Smooth", "Suave"), en_es("Sharp (nearest)", "Nítido (vecino más cercano)"), "FSR 1", "DLS"},
                [](int v) { s.draft.upscale_sharp = v; }, ini("UpscaleFilter"));
     Row &row = r.back();
 #ifdef __ANDROID__
@@ -3245,7 +3245,11 @@ void rows_graphics_35(std::vector<Row> &r) {
         "MSAA, FXAA, the Colour page, HDR and frame generation. FSR 1 (AMD FidelityFX Super Resolution 1) rebuilds the "
         "edges as it scales up and then sharpens them: clearer than Smooth and with no blocks. With it the HUD and the "
         "text are drawn sharp over the 3D picture at the screen's size, which costs some GPU (about 1 ms a frame on a "
-        "weak phone); without Low-end mode, changing to or from it needs a restart. Not used over the PS1 filter.",
+        "weak phone); without Low-end mode, changing to or from it needs a restart. Not used over the PS1 filter. "
+        "DLS sharpens the game's picture: stronger edges and colours, at full strength (no setting of its own). It "
+        "works at any resolution, over Smooth, Sharp and FSR 1 and with FSR, and costs one full-screen pass (about "
+        "as much as FSR 1's sharpening). The game's HUD is part of its picture and is sharpened with it; the touch "
+        "controls and this menu never are. Live.",
         "Cómo se agranda la imagen 3D hasta la pantalla cuando la resolución 3D está por debajo de 100%. "
         "Suave mezcla sus píxeles: más suave, como antes. Nítido (vecino más cercano) hace de cada "
         "uno de sus píxeles un bloque nítido de la pantalla: definido, pero en bloques; se ve más parejo a "
@@ -3257,7 +3261,11 @@ void rows_graphics_35(std::vector<Row> &r) {
         "reconstruye los bordes al agrandar y después los afila: más claro que Suave y sin bloques. Con él, el HUD y "
         "los textos se dibujan nítidos encima de la imagen 3D al tamaño de la pantalla, lo que cuesta algo de GPU "
         "(alrededor de 1 ms por cuadro en un teléfono débil); sin el modo gama baja, cambiar a FSR 1 o volver de él "
-        "necesita reiniciar. No se usa con el filtro PS1.");
+        "necesita reiniciar. No se usa con el filtro PS1. "
+        "DLS afila la imagen del juego: bordes y colores más fuertes, a toda intensidad (sin ajuste propio). "
+        "Funciona a cualquier resolución, sobre Suave, Nítido y FSR 1 y con FSR, y cuesta una pasada de pantalla "
+        "completa (más o menos lo que el afilado de FSR 1). El HUD del juego es parte de su imagen y se afila con "
+        "ella; los controles táctiles y este menú nunca. Se ve al momento.");
 #else
     row.help = en_es(
         "How the 3D picture is scaled up to the screen when it is smaller (3D resolution below 100%, or a Custom render "
@@ -3267,7 +3275,11 @@ void rows_graphics_35(std::vector<Row> &r) {
         "are part of the picture and get the same filter). Not used with FSR, which rebuilds the picture itself. It costs "
         "next to nothing, and works with MSAA, FXAA, the Colour page, HDR and frame generation. FSR 1 (AMD FidelityFX "
         "Super Resolution 1) rebuilds the edges as it scales up and then sharpens them: clearer than Smooth and with no "
-        "blocks, for a little GPU. Not used over the PS1 filter.",
+        "blocks, for a little GPU. Not used over the PS1 filter. "
+        "DLS sharpens the game's picture: stronger edges and colours, at full strength (no setting of its own). It "
+        "works at any resolution, over Smooth, Sharp and FSR 1 and with FSR, and costs one full-screen pass (about "
+        "as much as FSR 1's sharpening). The game's HUD is part of its picture and is sharpened with it; the touch "
+        "controls and this menu never are. Live.",
         "Cómo se agranda la imagen 3D hasta la pantalla cuando es más chica (resolución 3D por debajo de "
         "100%, o una resolución de renderizado Personalizada menor que la de la pantalla). Suave mezcla sus "
         "píxeles: más suave, como antes. Nítido (vecino más cercano) hace de cada uno de sus "
@@ -3277,7 +3289,11 @@ void rows_graphics_35(std::vector<Row> &r) {
         "se usa con FSR, que reconstruye la imagen él mismo. Casi no cuesta nada y funciona con MSAA, FXAA, la "
         "página Color, HDR y la generación de cuadros. FSR 1 (AMD FidelityFX Super Resolution 1) reconstruye los "
         "bordes al agrandar y después los afila: más claro que Suave y sin bloques, por un poco de GPU. No se usa "
-        "con el filtro PS1.");
+        "con el filtro PS1. "
+        "DLS afila la imagen del juego: bordes y colores más fuertes, a toda intensidad (sin ajuste propio). "
+        "Funciona a cualquier resolución, sobre Suave, Nítido y FSR 1 y con FSR, y cuesta una pasada de pantalla "
+        "completa (más o menos lo que el afilado de FSR 1). El HUD del juego es parte de su imagen y se afila con "
+        "ella; los controles táctiles y este menú nunca. Se ve al momento.");
 #endif
     if (s.draft.upscale_sharp == UPSCALE_FSR1 && row.enabled) {  // (FSR 1's RCAS: FSR's Sharpness's numbers)
         number(r, "upscale.fsr1sharp", en_es("FSR 1 sharpness", "Nitidez de FSR 1"), &s.draft.fsr1_sharpness,

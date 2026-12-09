@@ -1742,6 +1742,11 @@ static void hud_start(const char *why) {
         if ((hud_fuse & 2) && !sharp) vk_color_fill_check(hs->backend, vk_tex(g_h, true), 0);  // (the first time: the draw compared with it)
     }
     if (ps1 && frame_fsr) vk_ps1_dither(hs->backend);
+    // ([Display] UpscaleFilter DLS: the game's picture sharpened in place, after the upscaling and its own sharpening
+    // (FSR's RCAS, PS1's dither), under the HUD that is drawn from here on. The frame's whole picture, the game's HUD
+    // and menus in it; never our overlay, drawn over the window image afterwards. Without FSR or scaling: at the
+    // present instead, device.c backend_present)
+    if (config_live_upscale_sharp() == UPSCALE_DLS) vk_dls_sharpen(hs->backend);
     {  // every change between FSR and plain scaling, with the reason (always logged; at most 500 lines)
         static int last = -1, nlog;
         const char *why_not = frame_fsr ? NULL : !depth || dn < 16 ? "no 3D scene this frame (fewer than 16 depth-writing draws)"

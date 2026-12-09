@@ -1932,6 +1932,9 @@ void backend_present(NvnTexture *t) {
     vk_color_fill_flush(NULL);  // (MHGU_PERF_HUDSTART_FUSE, MHGU_PERF_FXAA_COPYDRAW: a picture still to be drawn, now)
     if (g_fsr_on) t = vk_fsr_present(t);  // FSR: its output-size picture with the HUD (fsr.c)
     else vk_ps1_present(t);               // (the PS1 filter's 15-bit colour without FSR: ps1.c)
+    // ([Display] UpscaleFilter DLS, no FSR or scaling: fsr.c hud_start did it there) the game's picture sharpened
+    // in place before it is shown - never our overlay (the touch controls, the settings menu), drawn after it
+    if (!g_fsr_on && config_live_upscale_sharp() == UPSCALE_DLS) vk_dls_sharpen(vk_tex(t, true));
     g_last_picture = t;
     TexBackend *b = vk_tex(t, true);
     b->presented = true;

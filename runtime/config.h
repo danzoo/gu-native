@@ -231,7 +231,11 @@ typedef struct {
     int upscale_sharp;        // [Display] UpscaleFilter (1.0.1, gu-native #247): a 3D picture smaller than the screen scaled
                               // up by its nearest pixels (Sharp, 1) instead of linearly (Smooth, 0: the default, as before);
                               // FSR off only (nvn/vulkan/fsr.c scale_to_stand, exec.c vk_present_draw). 1.0.2: or by
-                              // FSR 1 (UPSCALE_FSR1: EASU + RCAS, nvn/vulkan/exec.c vk_fsr1_scale), under the HUD only
+                              // FSR 1 (UPSCALE_FSR1: EASU + RCAS, nvn/vulkan/exec.c vk_fsr1_scale), under the HUD only.
+                              // UPSCALE_DLS: the DLS sharpening filter (Winlator-Ludashi's applyDLS, at full strength,
+                              // no setting of its own): the game's picture sharpened in place before it is shown
+                              // (exec.c vk_dls_sharpen, shaders.c dls.frag); never our overlay (the touch controls,
+                              // the settings menu), which is drawn over it afterwards
     // The hunting aids (1.0.1, the owner's; runtime/hunt_aids.h, hle/huntaids.c, hunt_overlay.cpp; Graphics & Audio >
     // Screen and HUD), each off by default (0: nothing in CONFIG_DEFAULT_VALUES)
     int monsters_on_map;      // [Hunting Aids] MonstersOnMap: the large monsters on the game's maps from a quest's start, as
@@ -347,7 +351,7 @@ enum { UPDATES_OFF, UPDATES_ON };  // (an older file's Ask and Auto: On; Never: 
 enum { THEME_GOLD, THEME_BLUE, THEME_HUNTER };  // [Application] Theme
 enum { UI_CENTER = 1, UI_21_9, UI_32_9, UI_EDGES };  // the middle 16:9, 21:9, 32:9, the picture's sides
 enum { FSR_UP_3, FSR_UP_4, FSR_UP_XESS };  // [Upscaler] Upscaler (a start-up setting: the device is made for it)
-enum { UPSCALE_SMOOTH, UPSCALE_SHARP, UPSCALE_FSR1 };  // [Display] UpscaleFilter (Config.upscale_sharp)
+enum { UPSCALE_SMOOTH, UPSCALE_SHARP, UPSCALE_FSR1, UPSCALE_DLS };  // [Display] UpscaleFilter (Config.upscale_sharp)
 enum { FSR_NATIVE, FSR_QUALITY, FSR_BALANCED, FSR_PERFORMANCE, FSR_ULTRA_PERFORMANCE };  // output / render: 1, 1.5, 1.7, 2, 3
 
 extern Config g_config;
@@ -458,7 +462,7 @@ int config_live_bloom(void);            // [Performance] Bloom
 int config_live_frame_gen(void);        // [Graphics] FrameGen (nvn/vulkan/framegen.c)
 int config_live_upscale_sharp(void);    // [Display] UpscaleFilter: UPSCALE_* (nvn/vulkan/fsr.c, exec.c)
 float config_live_fsr1_sharpness(void); // [Display] FSR1Sharpness (nvn/vulkan/fsr.c)
-void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1") as if saved, until the next save
+void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1|2|3") as if saved, until the next save
 int config_live_grass(void);            // [Performance] Grass
 int config_live_near_leaves(void);      // [Performance] NearLeaves (nvn/vulkan/exec.c)
 int config_live_effects(void);          // [Performance] Effects

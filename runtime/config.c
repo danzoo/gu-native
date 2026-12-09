@@ -112,7 +112,9 @@ static const char DEFAULT_INI[] =
     "\n"
     "; How a 3D picture smaller than the screen (RenderScale below 100, a smaller RenderResolution) is scaled up to it:\n"
     "; Smooth (blended, softer), Sharp (nearest: each of its pixels a sharp block) or FSR1 (AMD FidelityFX Super\n"
-    "; Resolution 1: edges rebuilt and sharpened, the HUD drawn sharp over the 3D picture). Not used with FSR\n"
+    "; Resolution 1: edges rebuilt and sharpened, the HUD drawn sharp over the 3D picture). Not used with FSR.\n"
+    "; DLS sharpens the game's picture (stronger edges and colours, at full strength) at any resolution, over any\n"
+    "; scaling and with FSR; the touch controls and this menu are never sharpened\n"
     "; Default: Smooth\n"
     "UpscaleFilter = Smooth\n"
     "; With UpscaleFilter FSR1: how much it sharpens, between 0.0 and 1.0\n"
@@ -1033,7 +1035,7 @@ const ConfigSetting g_settings[] = {
     {"Display", "Resolution", SET_SIZE, F(width), F(height), 0, 0, "Desktop|auto", NULL, true, ERR_SIZE},
     {"Display", "RenderResolution", SET_SIZE, F(render_w), F(render_h), 0, 0, "Auto", NULL, true, ERR_SIZE},
     {"Display", "RenderScale", SET_INT, F(render_scale), 0, RENDER_SCALE_MIN, RENDER_SCALE_MAX, NULL, NULL, true, ERR_SIZE},
-    {"Display", "UpscaleFilter", SET_CHOICE, F(upscale_sharp), 0, 0, 0, "Smooth|linear|bilinear,Sharp|nearest|point,FSR1|easu", NULL,
+    {"Display", "UpscaleFilter", SET_CHOICE, F(upscale_sharp), 0, 0, 0, "Smooth|linear|bilinear,Sharp|nearest|point,FSR1|easu,DLS|sharpen", NULL,
      false, ERR_MISC},
     {"Display", "FSR1Sharpness", SET_FLOAT, F(fsr1_sharpness), 0, 0.0f, 1.0f, NULL, NULL, false, ERR_MISC},
     {"Display", "AspectRatio", SET_ASPECT, F(aspect_ratio), 0, 0.5f, 10.0f, NULL, NULL, true, ERR_ASPECT},

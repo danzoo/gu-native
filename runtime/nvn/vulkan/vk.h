@@ -175,6 +175,9 @@ VkSampler vk_sampler(NvnSamplerDesc *d);
 VkSampler vk_sampler_ps1(NvnSamplerDesc *d, int level);  // (pixelated textures: PS1 filter, Brick: textures.c)
 // (the PS1 filter's 15-bit colour: exec.c) the picture b in place, 5 bits a channel with a 4x4 ordered dither
 void vk_ps1_dither(TexBackend *b);
+// ([Display] UpscaleFilter DLS: exec.c) the game's picture b in place, sharpened (the Winlator-Ludashi project's
+// applyDLS at full strength: stronger contrast and colour + an unsharp mask); never our overlay
+void vk_dls_sharpen(TexBackend *b);
 // ([Display] UpscaleFilter FSR1, 1.0.2: exec.c) src scaled up into dst by FSR 1's EASU, then RCAS at sharpness (0..1,
 // 0: none); false (nothing drawn) when it can't run or src isn't smaller than dst: the caller scales it as before
 bool vk_fsr1_scale(TexBackend *src, TexBackend *dst, float sharpness);

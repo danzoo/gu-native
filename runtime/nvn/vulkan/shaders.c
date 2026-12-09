@@ -552,6 +552,28 @@ static const char *builtin_src(const char *name, int *stage) {
                "  o = vec4((lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpl, ee.a);\n"
                "}\n";
     }
+    // dls.frag ([Display] UpscaleFilter DLS, exec.c vk_dls_sharpen): the DLS sharpening of the Winlator-Ludashi
+    // project's post effects (its window_postfx.frag applyDLS), at its full strength (sharp = 1, no setting): the
+    // colours a little stronger (saturation 1.20 around the Rec. 601 luma, contrast 1.12 around the middle grey),
+    // then an unsharp mask - the picture minus the mean of its 4 nearest texels, times 1.2, added back. Read and
+    // written as the game's gamma-encoded bytes (a UNORM view, as ps1.frag); alpha kept.
+    if (!strcmp(name, "dls.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  ivec2 sp = ivec2(gl_FragCoord.xy), hi = textureSize(t, 0) - 1;\n"
+               "  vec4 orig = texelFetch(t, sp, 0);\n"
+               "  vec3 c = clamp((orig.rgb - 0.5) * 1.12 + 0.5, 0.0, 1.0);\n"
+               "  c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.05);\n"
+               "  vec3 blur = (texelFetch(t, clamp(sp + ivec2(0, -1), ivec2(0), hi), 0).rgb\n"
+               "             + texelFetch(t, clamp(sp + ivec2(0,  1), ivec2(0), hi), 0).rgb\n"
+               "             + texelFetch(t, clamp(sp + ivec2(-1, 0), ivec2(0), hi), 0).rgb\n"
+               "             + texelFetch(t, clamp(sp + ivec2( 1, 0), ivec2(0), hi), 0).rgb) * 0.25;\n"
+               "  o = vec4(clamp(c + (orig.rgb - blur) * 1.2, 0.0, 1.0), orig.a);\n"
+               "}\n";
+    }
     if (!strcmp(name, "clear.frag.none")) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\nvoid main() {}\n";

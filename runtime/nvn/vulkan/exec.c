@@ -6825,6 +6825,133 @@ void vk_ps1_dither(TexBackend *b) {
     gp_mark("  ps1 15-bit colour");
 }
 
+// ================================================================== DLS sharpening ([Display] UpscaleFilter DLS)
+// The game's picture b in place, sharpened (shaders.c dls.frag: the Winlator-Ludashi project's applyDLS at full
+// strength: stronger contrast and colour, then an unsharp mask of the 4 nearest texels). One pass, as vk_ps1_dither:
+// b copied aside (dls_copy, kept for the next frame) and drawn back over itself from the copy; the game's next draw
+// begins its pass again. Called once a frame: at the start of the HUD when FSR or scaling runs (fsr.c hud_start,
+// after them, so their own sharpening is not doubled), else at the present (device.c backend_present). Never over
+// our overlay: the touch controls and the settings menu are drawn after the game's picture (overlay.cpp). sRGB is
+// sharpened as its bytes (a UNORM view, as ps1.frag).
+static VkDescriptorSetLayout dls_set_layout;
+static VkPipelineLayout dls_layout;
+static TexBackend dls_copy;
+
+static VkFormat fsr1_unorm(VkFormat f) {  // (the game's bytes read as they are: FSR 1's and the DLS filter's UNORM view)
+    return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : f == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : f;
+}
+
+static VkPipeline dls_pipeline(VkRenderPass rp) {
+    static struct { VkRenderPass rp; VkPipeline p; } tab[8];
+    static int n;
+    for (int i = 0; i < n; i++) if (tab[i].rp == rp) return tab[i].p;
+    if (!dls_layout) {
+        VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
+        VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &li, NULL, &dls_set_layout));
+        VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
+                                         .pSetLayouts = &dls_set_layout};
+        VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &ci, NULL, &dls_layout));
+    }
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = vk_builtin_shader("resolve.vert"), .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = vk_builtin_shader("dls.frag"), .pName = "main"}};
+    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                 .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo vs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
+                                            .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                 .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                               .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineColorBlendAttachmentState att = {.colorWriteMask = 0xF};
+    VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                                              .attachmentCount = 1, .pAttachments = &att};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2,
+                                           .pDynamicStates = dyn};
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
+                                       .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+                                       .pViewportState = &vs, .pRasterizationState = &rs, .pMultisampleState = &ms,
+                                       .pColorBlendState = &cb, .pDynamicState = &dy, .layout = dls_layout, .renderPass = rp};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (sync_pipeline(&pi, &p) != VK_SUCCESS) LOG("[dls] the sharpening pipeline failed\n");
+    if (n < 8) tab[n].rp = rp, tab[n++].p = p;
+    return p;
+}
+
+void vk_dls_sharpen(TexBackend *b) {
+    if (!b || !b->image || b->samples != 1 || b->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return;
+    if (fill.dst && (fill.dst == b || fill.src == b)) fill_now();  // (MHGU_PERF_HUDSTART_FUSE: a picture still to be drawn)
+    if (in_pass) vk_end_pass(), st.rt_dirty = true;
+    vk_ms_resolve(b);
+    VkFormat f = fsr1_unorm(b->format);
+    TexBackend *c = &dls_copy;
+    if (!c->image || c->format != b->format || c->width != b->width || c->height != b->height) {
+        if (c->image) {
+            vk_views_forget(c);
+            vk_defer_image(c->image, c->mem);
+            c->image = VK_NULL_HANDLE;
+        }
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+                                .imageType = VK_IMAGE_TYPE_2D, .format = b->format, .extent = {b->width, b->height, 1},
+                                .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+        if (vk_create_image(&ci, &c->image, &c->mem) != VK_SUCCESS) {
+            static int nlog;
+            if (nlog++ < 2) LOG("[dls] no %ux%u image for the sharpening (format %d): the picture stays as it is\n",
+                                b->width, b->height, b->format);
+            c->image = VK_NULL_HANDLE;
+            return;
+        }
+        c->format = b->format, c->base_type = VK_IMAGE_VIEW_TYPE_2D, c->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        c->width = b->width, c->height = b->height, c->depth = c->layers = c->levels = c->samples = 1;
+        c->gpu_owned = true;
+        vk_image_init_layout(vk_upload_cmd(), c->image, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+    VkRenderPass rp = render_pass(&f, 1, VK_FORMAT_UNDEFINED, 1, 1);  // (cleared as it begins: every pixel is drawn)
+    VkPipeline p = dls_pipeline(rp);
+    static const VkComponentMapping id = {0};
+    VkImageView dst = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, f, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+    VkImageView src = vk_image_view(c, VK_IMAGE_VIEW_TYPE_2D, f, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (!p || !dst || !src) return;
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);
+    VkImageCopy r = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                     .extent = {b->width, b->height, 1}};
+    vkCmdCopyImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, c->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    vk_full_barrier(cb);
+    VkDescriptorSet set = vk_alloc_set(dls_set_layout);
+    VkDescriptorImageInfo ii = {vk_default_sampler(false), src, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    vkUpdateDescriptorSets(g_vk.dev, 1, &w, 0, NULL);
+    VkRect2D area = {{0, 0}, {b->width, b->height}};
+    VkClearValue cv = {{{0, 0, 0, 0}}};
+    VkRenderPassBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp,
+                                .framebuffer = vk_framebuffer(rp, &dst, 1, b->width, b->height), .renderArea = area,
+                                .clearValueCount = 1, .pClearValues = &cv};
+    vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, dls_layout, 0, 1, &set, 0, NULL);
+    VkViewport vp = {0, 0, (float)b->width, (float)b->height, 0, 1};
+    vkCmdSetViewport(cb, 0, 1, &vp);
+    vkCmdSetScissor(cb, 0, 1, &area);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cb);
+    vk_full_barrier(cb);
+    ss_forget();  // (its own pipeline, set and state: the next draw sets them all again)
+    b->ms_valid = false;  // (a multisampled image of it holds the picture before this)
+    gp_mark("  dls sharpen");
+    static int nlog;
+    if (nlog++ < 1) LOG("[dls] the game's picture (%ux%u) sharpened (UpscaleFilter DLS, full strength)\n", b->width, b->height);
+}
+
 // [Display] UpscaleFilter FSR1 (1.0.2, gu-native's suggestion thread and 4U#68: AMD FidelityFX Super Resolution 1.0, MIT,
 // THIRD_PARTY_NOTICES; shaders.c fsr1_easu.frag and fsr1_rcas.frag): the 3D picture (H) scaled up into its stand-in at
 // the HUD's size (H', fsr.c hud_start) by EASU, then sharpened by RCAS, where the plain scaling's blit was. Two
@@ -6876,9 +7003,6 @@ static VkPipeline fsr1_pipeline(VkRenderPass rp, bool rcas) {
     if (sync_pipeline(&pi, &p) != VK_SUCCESS) LOG("[fsr1] the %s pipeline failed\n", rcas ? "RCAS" : "EASU");
     if (n < 8) tab[n].rp = rp, tab[n].rcas = rcas, tab[n++].p = p;
     return p;
-}
-static VkFormat fsr1_unorm(VkFormat f) {
-    return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : f == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : f;
 }
 // One full-screen draw of p into dst (w x h), reading src (linear: the sampler's filter) with the push constants
 static void fsr1_draw(VkCommandBuffer cb, VkPipeline p, VkRenderPass rp, VkImageView dst, uint32_t w, uint32_t h,
