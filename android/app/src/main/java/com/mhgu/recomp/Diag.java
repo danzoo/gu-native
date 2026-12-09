@@ -819,6 +819,8 @@ final class Diag {
             if (prev2.isFile()) section(out, prev2, "two sessions before", HEAD_PREV2, TAIL_PREV2);
             File built = new File(home, "builder_log.txt");  // (the phone builder's last run: its stages, heat and battery)
             if (built.isFile()) section(out, built, "the last code build", 64 << 10, 192 << 10);
+            File cutBuild = new File(home, "builder_log_prev.txt");  // (a build the app was closed in: BuilderService)
+            if (cutBuild.isFile()) section(out, cutBuild, "the code build before, cut with the app closed", 32 << 10, 64 << 10);
             List<String> sys = systemLog(c, 300, false);
             w(out, "\n===== the system log: this app's warnings and errors (logcat, the last " + sys.size() + ") =====\n");
             for (String l : sys) w(out, l + "\n");

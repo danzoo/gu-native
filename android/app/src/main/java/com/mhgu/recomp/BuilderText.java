@@ -34,14 +34,18 @@ final class BuilderText {
     static String status(BuilderService.Job j, boolean es) {
         if (j.status.equals("paused-hot")) {  // (with the battery's temperature, where the phone gives it: what was read)
             String battery = Float.isNaN(j.batteryC) ? ""
-                    : String.format(Locale.ROOT, es ? " (batería a %.0f °C)" : " (battery at %.0f °C)", j.batteryC);
-            return es ? "En pausa: el teléfono está muy caliente" + battery + ". Sigue solo cuando se enfríe."
-                      : "Paused: the phone is too hot" + battery + ". It goes on by itself when it cools down.";
+                    : String.format(Locale.ROOT, es ? " (a %.0f °C)" : " (at %.0f °C)", j.batteryC);
+            return es ? "En pausa: la batería está muy caliente" + battery + ". Sigue sola en unos minutos."
+                      : "Paused: the battery is too hot" + battery + ". It goes on by itself in a few minutes.";
         }
         if (j.status.equals("warm"))
             return (es ? "Más despacio: el teléfono está caliente. " : "Slower: the phone is warm. ") + now(j, es);
+        if (j.status.equals("hot"))
+            return (es ? "Más despacio: el teléfono está muy caliente. " : "Slower: the phone is hot. ") + now(j, es);
         if (j.status.equals("paused-battery"))
             return es ? "En pausa: queda poca batería. Conecta el cargador." : "Paused: the battery is low. Plug in the charger.";
+        if (j.attempt > 1)  // (its process closed by the system: going on by itself, BuilderService.RETRIES)
+            return (es ? "Sigue tras un corte del sistema. " : "Going on after the system closed it. ") + now(j, es);
         return now(j, es);
     }
 

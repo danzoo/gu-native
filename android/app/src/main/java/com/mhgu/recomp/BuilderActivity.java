@@ -43,7 +43,7 @@ public class BuilderActivity extends Activity {
     private LinearLayout stagesBox;
     private TextView summary, status, detail, rightTitle;
     private ProgressBar bar;
-    private Button go, close, free, again;
+    private Button go, close, free, again, anyway;
     private final Runnable refresh = this::show;
     /** While a build runs, the screen is shown again every second: its time goes on even when the build says nothing
      *  for a while (before, the whole screen stood still until the next line, which looked like a build stuck at 10 %). */
@@ -78,6 +78,26 @@ public class BuilderActivity extends Activity {
         BuilderService.listen(refresh);
         show();
         ticker.postDelayed(tick, 1000);
+        resumeCut();
+    }
+
+    /** A build is going on by itself once per process (resumeCut), not again if it stops. */
+    private static boolean resumedOnce;
+
+    /**
+     * A build the app was closed in (state.txt still says running: Android ended the app, or the phone turned off) goes
+     * on by itself when this screen opens again for the same game folder, from what it had done (BuilderService); once
+     * per process, so a run that stops again waits for Go on.
+     */
+    private void resumeCut() {
+        if (resumedOnce || BuilderService.job.active() || folder == null || main == null || romfs == null || !version) return;
+        String state = BuilderService.interrupted(this);
+        if (state == null) return;
+        String[] w = state.split(String.valueOf((char) 10));
+        if (w.length < 2 || !w[1].trim().equals(folder.getAbsolutePath())) return;
+        resumedOnce = true;
+        android.util.Log.i(BuilderService.TAG, "builder: the last run was cut with the app closed: it goes on by itself");
+        press();
     }
 
     @Override
@@ -198,6 +218,11 @@ public class BuilderActivity extends Activity {
         again.setOnClickListener(v -> startOver());
         row.addView(again, new LinearLayout.LayoutParams(size));
         row.addView(close, new LinearLayout.LayoutParams(size));
+        // (paused for the battery's heat or charge: the player may go on, one compiler, BuilderService.ACTION_ANYWAY)
+        anyway = Look.button(this, es ? "Seguir igual" : "Go on anyway", false);
+        anyway.setOnClickListener(v -> startService(new Intent(this, BuilderService.class).setAction(BuilderService.ACTION_ANYWAY)));
+        row.addView(anyway, new LinearLayout.LayoutParams(size));
+        anyway.setVisibility(View.GONE);
         row.setPadding(0, 0, 0, Look.dp(this, 10));
         whole.addView(row);
         whole.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -305,10 +330,10 @@ public class BuilderActivity extends Activity {
                           + "pantalla apagada y, si se corta, sigue desde donde quedó.\n"
                         : "• Time: 10 minutes to about 2 hours depending on the phone. It goes on with the "
                           + "screen off and, if it is cut, it goes on from where it stopped.\n");
-            t.append(es ? "• El teléfono se calienta: déjalo cargando, sin funda si puedes. Caliente, va más despacio; muy caliente, "
-                          + "se pausa solo hasta que se enfría."
-                        : "• The phone gets warm: keep it charging, out of its case if you can. Warm, it goes slower; too hot, it "
-                          + "pauses by itself until it cools down.");
+            t.append(es ? "• El teléfono se calienta: déjalo cargando, sin funda si puedes. Caliente, va más despacio; con la "
+                          + "batería muy caliente se pausa unos minutos y sigue sola."
+                        : "• The phone gets warm: keep it charging, out of its case if you can. Warm, it goes slower; with the "
+                          + "battery too hot it pauses for a few minutes and goes on by itself.");
             detail.setTextColor(Look.CREAM);
             detail.setText(t);
         }
@@ -337,6 +362,7 @@ public class BuilderActivity extends Activity {
             go.setEnabled(ready);
         }
         close.setText(active ? (es ? "Ocultar" : "Hide") : (es ? "Volver" : "Back"));
+        anyway.setVisibility(active && j.status.startsWith("paused") && !j.anyway ? View.VISIBLE : View.GONE);
         again.setVisibility(BuilderService.halfDone(this) ? View.VISIBLE : View.GONE);
         long used = active ? 0 : BuilderTools.used(this);
         free.setText((es ? "Borrar las herramientas (" : "Delete the tools (") + mb(used) + ")");
