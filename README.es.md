@@ -6,8 +6,6 @@ correr directamente en tu dispositivo. Los dos usan la misma carpeta del juego, 
 
 **Este proyecto no incluye código del juego, archivos del juego, ROMs ni keys. Necesitas tu propia copia del juego.**
 
-Hecho con Claude Code (Opus 5.5). Muchas de las decisiones fueron propias, porque la IA no está lista para tener la última palabra en algo así.
-
 [Read this guide in English](README.md)
 
 La versión más nueva está en [Releases](../../releases/latest): el APK para Android y `MHGU-PC-<versión>.zip` para PC.
@@ -1179,4 +1177,5 @@ cambios.
 
 ## Para desarrolladores
 
-Mira [CLAUDE.md](CLAUDE.md) para ver cómo se organiza, se compila y se prueba el proyecto, con notas de instalación paso a paso.
+El runtime se compila con `native/build_native.sh` (el `libmain.so` de Android) y `native/build_windows.sh` (`MHGU.exe`), la app
+con Gradle en `android/`, y la librería del juego de cada jugador con `tools/build_game.py`.

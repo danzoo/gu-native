@@ -67,7 +67,7 @@ static _Atomic int stat_compiles;
 // (translate, GLSL -> SPIR-V + modules, pipeline), request -> ready latency, the slowest frame (exec thread's view)
 static uint64_t stat_skip_prog, stat_skip_pipe, stat_skip_frames, stat_waited_ns, stat_waits, stat_rescued, stat_frame_max;
 // The render passes' power switches (measured in 0.1.9's perf pass and on by default, FMTLIST aside; its MHGU_PERF_<NAME> set
-// in the environment, env.txt on a phone; read once, in vk_exec_init, and named in the log when on). CLAUDE.md lists them.
+// in the environment, env.txt on a phone; read once, in vk_exec_init, and named in the log when on).
 // The same struct holds the translator's per-draw switches (perf_init, below).
 static struct {
     bool getenv, drvtab, texscan, textime, pipememo, lazyidx, idxcopy, dynubo;  // (the per-draw switches: perf_init)
