@@ -1300,8 +1300,8 @@ static inline const char *settings_text(int language, const char *english) {
         {"Weapon tree button", "Botón del árbol de armas"},  // (1.0.2: runtime/weapon_tree.h)
         {"Weapon tree", "Árbol de armas"},  // (its name in the layout editor)
         {"Chat button", "Botón del chat"},  // (1.0.2: the chat's button, in the layout editor)
-        {"The weapon tree's button, in the Smithy while it shows a weapon: a tap opens that weapon's tree (what you have, the weapons before it, the next ones as ?). The right stick's click opens it too. It is the port's own, not one of the game's buttons",
-         "El botón del árbol de armas, en la herrería mientras muestra un arma: un toque abre el árbol de esa arma (las que tienes, las anteriores, las siguientes como ?). El clic de la palanca derecha también lo abre. Es propio del port, no uno de los botones del juego"},
+        {"The weapon tree's button, in the Smithy while it shows a weapon: a tap opens that weapon's tree (what you have, the weapons before it, the next ones as ?). The right stick's click opens it too; Off, the click is the game's (and a mod's). It is the port's own, not one of the game's buttons",
+         "El botón del árbol de armas, en la herrería mientras muestra un arma: un toque abre el árbol de esa arma (las que tienes, las anteriores, las siguientes como ?). El clic de la palanca derecha también lo abre; apagado, el clic queda para el juego (y sus mods). Es propio del port, no uno de los botones del juego"},
         {"On: hold your finger still for a moment where no control is and the touch controls hide, to watch a cutscene or the scenery; another long press anywhere shows them again. A drag still turns the camera.",
          "Activado: mantén el dedo quieto un momento donde no hay ningún control y los controles táctiles se ocultan, para mirar una escena o el paisaje; otra pulsación larga en cualquier lugar los vuelve a mostrar. Arrastrar sigue girando la cámara."},
         {"Long-press an empty spot to show the controls", "Mantén presionado un lugar vacío para mostrar los controles"},

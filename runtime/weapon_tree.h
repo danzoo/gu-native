@@ -4,7 +4,8 @@
 // game: the ones the player has (box, worn), the ones before them in their line and the next step from each as "?"
 // (runtime/weapon_tree_view.h, drawn by runtime/weapon_tree_panel.cpp, the same files as MH4U's). Read-only: nothing is
 // forged from here. B, Back, a tap beside it or its X close it; the d-pad or the stick moves its cursor, a finger taps a
-// weapon or drags the tree. [Controls] WeaponTree (on unless off) turns the button and R3 off.
+// weapon or drags the tree. [Touch] ShowWeaponTree Off turns the button and R3 off (fix1208: R3 is the game's then, and
+// a mod's that reads it in the Smithy).
 //
 // Two sides: the game's (runtime/hle/weapontree.c: what the Smithy shows and the player's box, read from the game's
 // memory; the Smithy's object from a hook of its update) and the app's
