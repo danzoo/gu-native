@@ -345,6 +345,7 @@ static const char DEFAULT_INI[] =
     "\n"
     "; An Adreno GPU with a Vulkan 1.1 driver can show the 3D picture repeated in a grid below 720 lines without MSAA.\n"
     "; Auto keeps 2x MSAA there; Off leaves MSAA as set (faster, and some of those drivers look better without it)\n"
+    "; With a system driver older than Vulkan 1.1.128 Auto also draws the 3D picture at least 720 lines tall\n"
     "; Auto, Off\n"
     "AdrenoFix = Auto\n"
     "\n"
@@ -1735,6 +1736,41 @@ static void append_missing_sections(const char *path, const char *seen) {
     if (o) fclose(o);
 }
 
+#ifdef __ANDROID__
+// [Performance] AdrenoFix (Auto) on an Adreno whose system driver is older than Vulkan 1.1.128 (an Adreno 512 on 1.1.87,
+// a Redmi Note 7): the 3D picture at least 720 lines tall (the screen's height on a shorter one). Below that whole frames
+// came out in one colour (white, black, blue, magenta) under the HUD, with 2x MSAA too (msaa_floor, device.c, is for the
+// 1.1.128 drivers' repeated picture); the MH4U and MH3U ports' Adreno fix draws those drivers at 3x the console's for the
+// same reason (coloured flashes below 720 lines on an Adreno 630 on 1.1.87, 4u-native #7). The size is set before the
+// device is made, so the GPU is the one the last start used (cache/gpu_last.txt, device.c pick_device): the first start on
+// such a phone says so in the log and the next one has it. A driver of the player's own (Turnip) has none of it.
+static bool g_adreno_floor_wanted, g_adreno_floor_applied;
+static bool adreno_old_driver(uint32_t vendor, uint32_t api, bool custom) {
+    return vendor == 0x5143u && api < ((1u << 22) | (1u << 12) | 128u) && !custom;
+}
+static void adreno_floor(int tw, int th, float aspect, int *w, int *h) {
+    int target = th < 720 ? th : 720;
+    if (g_config.adreno_fix || *h >= target) return;  // (AdrenoFix Off, or tall enough already)
+    g_adreno_floor_wanted = true;
+    unsigned vendor = 0, device = 0, api = 0;
+    int custom = 1;
+    FILE *f = fopen("cache/gpu_last.txt", "r");
+    bool known = f && fscanf(f, "%x %x %x %d", &vendor, &device, &api, &custom) == 4;
+    if (f) fclose(f);
+    if (!known || !adreno_old_driver(vendor, api, custom != 0)) return;
+    int sw = *w, sh = *h;
+    fit_aspect(tw * target / th, target, aspect, w, h);
+    g_adreno_floor_applied = true;
+    LOG("[config] AdrenoFix: the 3D picture at %dx%d, not %dx%d: an Adreno (%x) on a system driver older than Vulkan 1.1.128 "
+        "(%u.%u.%u) shows whole frames in one colour below 720 lines\n", *w, *h, sw, sh, device, api >> 22, (api >> 12) & 0x3ffu,
+        api & 0xfffu);
+}
+// (device.c) this start's GPU wants the floor and this start's size was set without it (the first start, or another GPU)
+bool config_adreno_floor_missed(uint32_t vendor, uint32_t api, bool custom) {
+    return adreno_old_driver(vendor, api, custom) && g_adreno_floor_wanted && !g_adreno_floor_applied;
+}
+#endif
+
 void config_load(void) {
     char path[1100];
     config_path(path, sizeof path);
@@ -1935,6 +1971,7 @@ void config_load(void) {
             fit_aspect(tw * 720 / th, 720, aspect, &w, &h);
             if (h != 720) w = sw, h = sh;  // (the picture's shape gave another height: as it was)
         }
+        adreno_floor(tw, th, aspect, &w, &h);
 #endif
         if (s < 100) LOG("[config] RenderScale %d%%: the 3D picture at %dx%d (screen %dx%d)\n", s, w, h, tw, th);
         if (s > 100)  // (1.0.2, S11: the whole frame drawn bigger and scaled down as it is shown; no HUD of its own, FSR or filter)
@@ -1976,6 +2013,7 @@ void config_load(void) {
             LOG("[config] RenderResolution %dx%d is not the picture's shape (%.3f): using %dx%d\n", g_config.render_w,
                 g_config.render_h, aspect, w, h);
 #ifdef __ANDROID__
+        adreno_floor(tw, th, aspect, &w, &h);
         LOG("[config] RenderResolution: the 3D picture at %dx%d (screen %dx%d)\n", w, h, tw, th);
         if (g_config.low_end && !g_config.fsr && h < th) lowend_hud(h, tw, th, aspect);  // (as a percent's)
         else if (g_config.upscale_sharp == UPSCALE_FSR1 && !g_config.fsr && h < th) fsr1_hud(w, h, tw, th, aspect);

@@ -381,6 +381,21 @@ static void pick_device(void) {
 #endif
     g_vk.api12 = g_vk.props.apiVersion >= VK_API_VERSION_1_2 && instance_api >= VK_API_VERSION_1_2;
     LOG("[vk] using %s, driver %#x\n", g_vk.props.deviceName, g_vk.props.driverVersion);
+#ifdef __ANDROID__
+    {   // (config.c adreno_old_driver: the GPU of this start, for the next one's 3D size, which is set before the device)
+        extern bool gpu_driver_custom(void);
+        extern bool config_adreno_floor_missed(uint32_t vendor, uint32_t api, bool custom);
+        mkdir("cache", 0755);
+        FILE *f = fopen("cache/gpu_last.txt", "w");
+        if (f) {
+            fprintf(f, "%x %x %x %d\n", g_vk.props.vendorID, g_vk.props.deviceID, g_vk.props.apiVersion, gpu_driver_custom() ? 1 : 0);
+            fclose(f);
+        }
+        if (config_adreno_floor_missed(g_vk.props.vendorID, g_vk.props.apiVersion, gpu_driver_custom()))
+            LOG("[vk] AdrenoFix: this Adreno's system driver is older than Vulkan 1.1.128: from the next start the 3D picture is "
+                "at least 720 lines tall\n");
+    }
+#endif
 }
 
 // ((debug) MHGU_HITCHLOG) VMA's device memory allocations, timed: its blocks and dedicated allocations
