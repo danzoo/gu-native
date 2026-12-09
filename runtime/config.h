@@ -267,6 +267,8 @@ typedef struct {
     int end_wait;             // [Comforts] EndWait: END_WAIT_* (runtime/hle/questend.c), the buttons held together to end
                               // the wait after a quest; online once every player with the port has
     float end_wait_hold;      // [Comforts] EndWaitHold: seconds they are held (END_WAIT_HOLD_MIN..MAX)
+    // (fix1208) after the fields CONFIG_DEFAULT_VALUES names in order: 0 by default, nothing there
+    int stats_size;           // [Performance] StatsSize: the FPS counter's size, 0 Medium (the default), 1 Small, 2 Large
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -437,6 +439,7 @@ float config_live_touch_opacity(void);
 int config_live_touch_vibration(void);  // [Touch] Vibration
 int config_live_phone_rumble(void);     // [Controls] PhoneRumble
 int config_live_show_stats(void);       // [Performance] ShowStats
+int config_live_stats_size(void);       // [Performance] StatsSize (0 Medium, 1 Small, 2 Large)
 int config_live_generation(void);      // counts the live settings' publishes (runtime/touch.cpp: a frame's key)
 int config_live_pause_background(void); // [Application] PauseInBackground
 int config_live_pause_menu(void);       // [Application] PauseInMenu

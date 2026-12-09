@@ -1016,6 +1016,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(gyro_sensitivity);
     SAME(mouse_menus);
     SAME(show_stats);
+    SAME(stats_size);
     SAME(pause_background);
     SAME(pause_menu);
     SAME(button_icons);
@@ -3304,8 +3305,20 @@ void rows_graphics_screen_85(std::vector<Row> &r) {
                [](int v) { s.draft.show_stats = v; }, ini("ShowStats"));
     r.back().help = tr("Basic: frames per second, frame time, the longest frame and the GPU's temperature. Full adds a line on the GPU (use, temperature, clock, video memory) and one on the CPU (the game's use and memory, the CPU's clock, the time the game's and the render threads take per frame). The CPU's temperature is not shown: Windows lets no program read it without installing a driver.");
 #endif
+    if (s.draft.show_stats) {  // (fix1208: its size, as the damage numbers'; the file keeps 0 Medium, 1 Small, 2 Large)
+        static const int SIZE_OF_CHOICE[] = {1, 0, 2};
+        const int size = s.draft.stats_size == 1 ? 0 : s.draft.stats_size == 2 ? 2 : 1;
+        add_choice(r, "stats.size", en_es("FPS counter size", "Tamaño del contador de FPS"), size,
+                   {en_es("Small", "Chico"), en_es("Medium", "Mediano"), en_es("Large", "Grande")},
+                   [](int v) { s.draft.stats_size = SIZE_OF_CHOICE[std::clamp(v, 0, 2)]; }, ini("StatsSize"));
+        r.back().help = en_es("How big the FPS counter is on the screen. The HUD editor moves it.",
+                              "Qué tan grande se ve el contador de FPS en la pantalla. El editor del HUD lo mueve.");
+    }
 }
-void reset_graphics_screen_85() { s.draft.show_stats = config_defaults().show_stats; }
+void reset_graphics_screen_85() {
+    s.draft.show_stats = config_defaults().show_stats;
+    s.draft.stats_size = config_defaults().stats_size;
+}
 MENU_ENTRY("graphics/screen", 85, rows_graphics_screen_85, reset_graphics_screen_85);  // (the FPS counter: with the HUD, where the editor moves it)
 // Graphics & Audio > Picture and sound. (None of these with Low-end mode: config.c. fxaa, FXAA's rows: a desktop's
 // Low-end mode keeps them, only Toaster's turns FXAA off. The anti-aliasing rows while FSR runs: FSR at the next start

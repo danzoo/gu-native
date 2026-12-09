@@ -2120,7 +2120,11 @@ void bars_move(State &s, float dx, float dy) {
     Rect r;
     if (!bars_frame(s.w, s.h, &r)) return;
     float hw = (r.x1 - r.x0) * .5f, hh = r.y1 - r.y0;
-    float cx = (r.x0 + r.x1) * .5f + dx, top = r.y0 + dy;
+    // (fix1208) from their own place once they have one, as the FPS counter: the place they were last drawn at lags a
+    // drag, and each move of the drag between two frames was lost: they followed the finger or the mouse slowly, and
+    // hardly went down (a player of the MHGU port's PC)
+    float cx = (s.layout.bars_x >= 0 ? s.layout.bars_x * s.w : (r.x0 + r.x1) * .5f) + dx;
+    float top = (s.layout.bars_y >= 0 ? s.layout.bars_y * s.h : r.y0) + dy;
     s.layout.bars_x = std::clamp(cx, hw, std::max(hw, s.w - hw)) / s.w;
     s.layout.bars_y = std::clamp(top, 0.0f, std::max(0.0f, s.h - hh)) / s.h;
     publish_hud(s.layout);
